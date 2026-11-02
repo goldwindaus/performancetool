@@ -2,8 +2,11 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/api/apiClient';
 import { useProxy } from '@/lib/ProxyContext';
+import { useAuth } from '@/lib/AuthContext';
 import PageHeader from '@/components/shared/PageHeader';
 import ProjectForm from '@/components/projects/ProjectForm';
+import HistoryDialog from '@/components/shared/HistoryDialog';
+import { useReferenceData } from '@/hooks/useReferenceData';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -14,19 +17,8 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle
 } from '@/components/ui/dialog';
-import { Plus, Search, Pencil, Trash2, FolderKanban } from 'lucide-react';
+import { Plus, Search, Pencil, Trash2, FolderKanban, History } from 'lucide-react';
 import { toast } from 'sonner';
-
-const typeLabels = {
-  // legacy mappings
-  development: 'Development',
-  turbine_sales: 'Sales',
-  construction_tsi: 'TSI',
-  construction_epc: 'EPC',
-  operations_maintenance: 'Service Mgt - Owner',
-  overhead: 'Overhead',
-  none: '—',
-};
 
 const statusColors = {
   active: 'bg-accent/15 text-accent border-accent/30',
@@ -40,9 +32,13 @@ export default function Projects() {
   const [stageFilter, setStageFilter] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [historyFor, setHistoryFor] = useState(null);
+  const ref = useReferenceData();
   const queryClient = useQueryClient();
   const { proxyUser } = useProxy();
-  const isAdmin = !proxyUser;
+  const { user } = useAuth();
+  // Decision 32: an administrator, or Finance holding the cost centre register permission, maintains the register.
+  const isAdmin = !proxyUser || !!user?.canMaintainCostCentres;
 
   const { data: projects = [], isLoading } = useQuery({
     queryKey: ['projects'],
@@ -52,16 +48,19 @@ export default function Projects() {
   const createMutation = useMutation({
     mutationFn: (data) => apiClient.entities.Project.create(data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['projects'] }); setShowForm(false); toast.success('Cost Centre created'); },
+    onError: (err) => toast.error(err.message),
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, data }) => apiClient.entities.Project.update(id, data),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['projects'] }); setEditing(null); toast.success('Cost Centre updated'); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['projects'] }); queryClient.invalidateQueries({ queryKey: ['history'] }); setEditing(null); toast.success('Cost Centre updated'); },
+    onError: (err) => toast.error(err.message),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id) => apiClient.entities.Project.delete(id),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['projects'] }); toast.success('Cost Centre deleted'); },
+    onError: (err) => toast.error(err.status === 409 ? 'This cost centre has records against it. Set its status to Completed to retire it instead.' : err.message),
   });
 
   const stages = [...new Set(projects.map(p => p.project_stage).filter(Boolean))].sort();
@@ -119,7 +118,7 @@ export default function Projects() {
                   <TableHead>Project Type 2</TableHead>
                   <TableHead>Cap.</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead className="w-20"></TableHead>
+                  <TableHead className="w-28"></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -140,12 +139,12 @@ export default function Projects() {
                       <TableCell className="text-sm text-muted-foreground">{project.budget_owner_2_name || '—'}</TableCell>
                       <TableCell>
                         <Badge variant="outline" className="text-xs whitespace-nowrap">
-                          {typeLabels[project.project_type_1] || project.project_type_1 || typeLabels[project.type] || '—'}
+                          {ref.label('project_type_1', project.project_type_1) || '—'}
                         </Badge>
                       </TableCell>
                        <TableCell>
                         {project.project_type_2 && project.project_type_2 !== 'none'
-                          ? <Badge variant="outline" className="text-xs whitespace-nowrap">{typeLabels[project.project_type_2] || project.project_type_2}</Badge>
+                          ? <Badge variant="outline" className="text-xs whitespace-nowrap">{ref.label('project_type_2', project.project_type_2)}</Badge>
                           : <span className="text-muted-foreground text-sm">—</span>
                         }
                       </TableCell>
@@ -162,8 +161,11 @@ export default function Projects() {
                       <TableCell>
                         {isAdmin && (
                           <div className="flex gap-1">
-                            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setEditing(project)}>
+                            <Button variant="ghost" size="icon" className="h-8 w-8" title="Edit" onClick={() => setEditing(project)}>
                               <Pencil className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button variant="ghost" size="icon" className="h-8 w-8" title="History" onClick={() => setHistoryFor(project)}>
+                              <History className="w-3.5 h-3.5" />
                             </Button>
                             <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => deleteMutation.mutate(project.id)}>
                               <Trash2 className="w-3.5 h-3.5" />
@@ -201,6 +203,8 @@ export default function Projects() {
           )}
         </DialogContent>
       </Dialog>
+
+      <HistoryDialog entity="Project" record={historyFor} title={historyFor ? `${historyFor.code} — ${historyFor.name}` : ''} onClose={() => setHistoryFor(null)} />
     </div>
   );
 }

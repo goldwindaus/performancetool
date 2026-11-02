@@ -1,11 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { apiClient } from '@/api/apiClient';
 import { useAuth } from '@/lib/AuthContext';
 import { useProxy } from '@/lib/ProxyContext';
 import { getEmployeesInReportingChain } from '@/utils/employeeHierarchy';
 import PageHeader from '@/components/shared/PageHeader';
-import ActualCard from '@/components/actuals/ActualCard';
 import EmployeeActualsCard from '@/components/actuals/EmployeeActualsCard';
 import ProjectActualsTable from '@/components/actuals/ProjectActualsTable';
 import { Input } from '@/components/ui/input';
@@ -13,15 +13,26 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Search, CheckCircle2, Clock, FileEdit, User, FolderOpen, BarChart2, CalendarDays, Filter } from 'lucide-react';
+import { Search, User, FolderOpen, Filter } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Checkbox } from '@/components/ui/checkbox';
+import { useReferenceData } from '@/hooks/useReferenceData';
+import { exportMonthActualsToExcel } from '@/utils/exportFTE';
 
 const MONTHS = [
   'January','February','March','April','May','June',
   'July','August','September','October','November','December'
 ];
+
+// A leaver stays on the template up to the month after their termination month, for the termination
+// payment (FR-37(b), decision 32); later months take no actuals.
+function leftBefore(emp, year, month) {
+  if (emp.status !== 'inactive') return false;
+  if (!emp.termination_date) return true;
+  const t = new Date(emp.termination_date);
+  return year * 12 + month > t.getUTCFullYear() * 12 + t.getUTCMonth() + 2;
+}
 
 function monthToQKey(m) {
   if (m <= 3) return 'q1_fte';
@@ -37,6 +48,7 @@ export default function FTEActuals() {
   const { user } = useAuth();
   const { proxyUser } = useProxy();
   const qc = useQueryClient();
+  const ref = useReferenceData();
 
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
   const [selectedYear, setSelectedYear] = useState(currentYear);
@@ -44,7 +56,7 @@ export default function FTEActuals() {
   const [viewMode, setViewMode] = useState('employee');
 
   useEffect(() => {
-    if (proxyUser?.role === 'budget_owner') setViewMode('project');
+    if (proxyUser?.role === 'owner') setViewMode('project');
     else if (!proxyUser) setViewMode('employee');
   }, [proxyUser]);
   const [selectedDepts, setSelectedDepts] = useState([]);
@@ -58,6 +70,23 @@ export default function FTEActuals() {
   const { data: employees = [] } = useQuery({ queryKey: ['employees'], queryFn: () => apiClient.entities.Employee.list() });
   const { data: projects = [] } = useQuery({ queryKey: ['projects'], queryFn: () => apiClient.entities.Project.list() });
   const { data: allocations = [] } = useQuery({ queryKey: ['allocations'], queryFn: () => apiClient.entities.FTEAllocation.list() });
+  const { data: periods = [] } = useQuery({ queryKey: ['fte-periods'], queryFn: () => apiClient.fte.periods() });
+  // §11.4: the month open for entry. Periods come newest first.
+  const openPeriod = periods.find(p => p.is_open) || null;
+  // Finance chooses the close date (the 25th by default) when opening the month, or changes it later (§11.4).
+  const default25th = `${currentYear}-${String(currentMonth).padStart(2, '0')}-25`;
+  const [closeDate, setCloseDate] = useState(new Date().toISOString().slice(0, 10) <= default25th ? default25th : '');
+  const openMonthMutation = useMutation({
+    mutationFn: () => apiClient.fte.openPeriod(currentYear, currentMonth, { closes_on: closeDate }),
+    onSuccess: (p) => {
+      qc.invalidateQueries({ queryKey: ['fte-periods'] });
+      qc.invalidateQueries({ queryKey: ['fte-actuals-year'] });
+      qc.invalidateQueries({ queryKey: ['fte-actuals-month'] });
+      if (p.is_open) toast.success(`${MONTHS[p.month - 1]} ${p.year} is open until the end of ${p.closes_on}; ${p.rows_created} draft row(s) created from the forecast`);
+      else toast.info(`${MONTHS[p.month - 1]} ${p.year} is closed: its close date ${p.closes_on} has passed`);
+    },
+    onError: (e) => toast.error(e.message),
+  });
 
   // For "By Project" mode: fetch actuals for a specific month
   const { data: monthActuals = [], isLoading: isLoadingMonth } = useQuery({
@@ -79,60 +108,30 @@ export default function FTEActuals() {
   const projMap = useMemo(() => { const m = {}; projects.forEach(p => { m[p.id] = p; }); return m; }, [projects]);
   const empMap = useMemo(() => { const m = {}; employees.forEach(e => { m[e.id] = e; }); return m; }, [employees]);
 
+  // The Budget Owner's read-only view (§11.2); other roles are not narrowed to their own cost centres.
   const visibleProjectIds = useMemo(() => {
-    if (!proxyUser) return null;
+    if (!proxyUser || proxyUser.role !== 'owner') return null;
     const myProjects = projects.filter(p => p.budget_owner_2_email === proxyUser.email || p.budget_owner_1_email === proxyUser.email);
     if (myProjects.length > 0) return new Set(myProjects.map(p => p.id));
     return null;
   }, [proxyUser, projects]);
+
+  // Finance's month-end export: the open month, or the latest one opened.
+  const exportPeriod = openPeriod || periods[0] || null;
+  // Decision 30: Finance runs the month through the month_end capability; an administrator can too.
+  const canRunMonth = !!user?.canRunMonthEnd;
+  const exportMonth = async () => {
+    const rows = await apiClient.fte.monthActuals(exportPeriod.year, exportPeriod.month);
+    if (!exportMonthActualsToExcel(rows, exportPeriod.year, exportPeriod.month)) toast.error('No actuals recorded for that month');
+  };
 
   const projectStages = useMemo(() => {
     const stages = new Set(projects.filter(p => p.project_stage).map(p => p.project_stage));
     return Array.from(stages).sort().map(stage => ({ value: stage, label: stage }));
   }, [projects]);
 
-  // Auto-populate draft actuals from forecast for all months of the year
-  useEffect(() => {
-    if (!allocations.length || !employees.length) return;
-    const existingMap = new Map();
-    yearActuals.forEach(a => {
-      existingMap.set(`${a.employee_id}__${a.project_id}__${a.month}`, true);
-    });
-    const toCreate = [];
-    for (let month = 1; month <= 12; month++) {
-      const qKey = monthToQKey(month);
-      allocations.forEach(a => {
-        const key = `${a.employee_id}__${a.project_id}__${month}`;
-        if (existingMap.has(key)) return;
-        const forecastFte = a[qKey] || 0;
-        if (forecastFte <= 0) return;
-        const emp = empMap[a.employee_id] || {};
-        const proj = projMap[a.project_id] || {};
-        toCreate.push({
-          employee_id: a.employee_id,
-          employee_name: a.employee_name || emp.full_name,
-          employee_oa: a.employee_oa || emp.oa_number,
-          employee_email: emp.email,
-          project_id: a.project_id,
-          project_code: a.project_code || proj.code,
-          project_name: a.project_name || proj.name,
-          month,
-          year: selectedYear,
-          forecast_fte: forecastFte,
-          actual_fte: forecastFte,
-          status: 'draft',
-          budget_owner_2_email: proj.budget_owner_2_email || proj.budget_owner_1_email,
-          budget_owner_2_name: proj.budget_owner_2_name || proj.budget_owner_1_name,
-          line_manager_email: emp.line_manager_email,
-        });
-      });
-    }
-    if (toCreate.length === 0) return;
-    apiClient.entities.FTEActual.bulkCreate(toCreate).then(() => {
-      qc.invalidateQueries({ queryKey: ['fte-actuals-year'] });
-      qc.invalidateQueries({ queryKey: ['fte-actuals-month'] });
-    });
-  }, [allocations, selectedYear, empMap, projMap]);
+  // §11.5: the month's draft rows are created on the server when an administrator opens the month,
+  // from the forecast allocations, once per employee and month. Nothing is auto-created here.
 
   // Scoped employees based on proxy role
   // Note: a user can be both a line manager AND a budget owner — always check both
@@ -146,6 +145,11 @@ export default function FTEActuals() {
       const emp = employees.find(e => e.email === proxyUser.email);
       if (emp) visibleIds.add(emp.id);
       return employees.filter(e => visibleIds.has(e.id));
+    }
+
+    // Department Head (decision 29): enters for and approves their department.
+    if (proxyUser.role === 'department_head') {
+      return employees.filter(e => e.actual_approver_email === proxyUser.email);
     }
 
     // Line Manager: see direct + indirect reports (entire reporting chain)
@@ -195,7 +199,27 @@ export default function FTEActuals() {
 
   return (
     <div>
-      <PageHeader title="Monthly FTE Actuals" description="Log, review and approve actual FTE worked each month" />
+      <PageHeader title="Monthly FTE Actuals" description="Log, review and approve actual FTE worked each month">
+        {canRunMonth && exportPeriod && (
+          <Button variant="outline" onClick={exportMonth}>
+            Export {MONTHS[exportPeriod.month - 1]} {exportPeriod.year}
+          </Button>
+        )}
+        {canRunMonth && (
+          <div className="flex items-center gap-2">
+            <Input type="date" value={closeDate} onChange={e => setCloseDate(e.target.value)} className="w-40" title="Close date (end of day, Sydney time)" />
+            <Button onClick={() => openMonthMutation.mutate()} disabled={openMonthMutation.isPending || !closeDate}>
+              {openPeriod && openPeriod.year === currentYear && openPeriod.month === currentMonth ? 'Change close date' : `Open ${MONTHS[currentMonth - 1]} for entry`}
+            </Button>
+          </div>
+        )}
+      </PageHeader>
+
+      <div className={`mb-4 rounded-lg border px-4 py-2 text-sm ${openPeriod ? 'bg-accent/10 border-accent/30' : 'bg-muted border-border text-muted-foreground'}`}>
+        {openPeriod
+          ? <>Entry is open for <strong>{MONTHS[openPeriod.month - 1]} {openPeriod.year}</strong> until the end of {openPeriod.closes_on}.</>
+          : <>No month is open for entry. Finance opens each month once the FTE list has been updated from that month's payroll.</>}
+      </div>
 
       {/* Top Control Bar */}
       <div className="flex flex-col sm:flex-row gap-3 mb-6 items-center">
@@ -225,9 +249,9 @@ export default function FTEActuals() {
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-52 p-2" align="end">
-                {[{value:'corporate_services',label:'Corporate Services'},{value:'development',label:'Development'},{value:'executive',label:'Executive'},{value:'finance',label:'Finance'},{value:'grid',label:'Grid'},{value:'hseq',label:'HSEQ'},{value:'project_delivery',label:'Project Delivery'},{value:'service',label:'Service'},{value:'sales_marketing',label:'Sales & Marketing'},{value:'technical_services',label:'Technical Services'}].map(d => (
-                  <div key={d.value} className="flex items-center gap-2 py-1.5 px-2 rounded hover:bg-muted cursor-pointer" onClick={() => toggleDept(d.value)}>
-                    <Checkbox checked={selectedDepts.includes(d.value)} onCheckedChange={() => toggleDept(d.value)} />
+                {ref.options('department').map(d => (
+                  <div key={d.code} className="flex items-center gap-2 py-1.5 px-2 rounded hover:bg-muted cursor-pointer" onClick={() => toggleDept(d.code)}>
+                    <Checkbox checked={selectedDepts.includes(d.code)} onCheckedChange={() => toggleDept(d.code)} />
                     <span className="text-sm">{d.label}</span>
                   </div>
                 ))}
@@ -303,7 +327,9 @@ export default function FTEActuals() {
         // By Employee: use EmployeeActualsCard with full year data
         (() => {
           const searchLower = search.toLowerCase();
+          // A leaver is offered only for years up to the one they left in (§10.8); their actuals stay in the By Project view.
           const filteredEmployees = visibleEmployees.filter(e => {
+            if (leftBefore(e, selectedYear, 1)) return false;
             if (selectedDepts.length > 0 && !selectedDepts.includes(e.department)) return false;
             if (searchLower && !e.full_name?.toLowerCase().includes(searchLower)) return false;
             if (selectedStages.length > 0) {
@@ -323,7 +349,7 @@ export default function FTEActuals() {
           return (
            <div className="space-y-4">
              {filteredEmployees.map(emp => {
-               let empAllocations = allocations.filter(a => a.employee_id === emp.id);
+               let empAllocations = allocations.filter(a => a.employee_id === emp.id && a.year === selectedYear);
                if (visibleProjectIds !== null) {
                  empAllocations = empAllocations.filter(a => visibleProjectIds.has(a.project_id));
                }
@@ -345,6 +371,8 @@ export default function FTEActuals() {
                     projMap={projMap}
                     empMap={empMap}
                     readOnly={!!visibleProjectIds}
+                    period={openPeriod && openPeriod.year === selectedYear && !leftBefore(emp, openPeriod.year, openPeriod.month) ? openPeriod : null}
+                    isAdmin={isAdmin}
                   />
                 );
               })}

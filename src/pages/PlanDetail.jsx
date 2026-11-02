@@ -6,11 +6,11 @@ import PageHeader from '@/components/shared/PageHeader';
 import ObjectiveCard from '@/components/plans/ObjectiveCard';
 import ObjectiveForm from '@/components/plans/ObjectiveForm';
 import AlignmentChecker from '@/components/plans/AlignmentChecker';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import FteSplitCard from '@/components/plans/FteSplitCard';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { ArrowLeft, Plus, Send, CheckCircle2, Search } from 'lucide-react';
+import { ArrowLeft, Plus, Send, Search } from 'lucide-react';
 import { useProxy } from '@/lib/ProxyContext';
 import { toast } from 'sonner';
 
@@ -46,52 +46,41 @@ export default function PlanDetail() {
   const viewerEmail = proxyUser?.email;
   const isAdmin = !proxyUser;
   const isEmployeeLM = employee?.line_manager_email === viewerEmail;
-  const isLMFor = (obj) => isAdmin || obj.line_manager_email === viewerEmail;
-  const isBO2For = (obj) => isAdmin ||
+  const isPlanEmployee = !!viewerEmail && employee?.email === viewerEmail;
+  // Feedback and grades need the real relationship (decision 22), and are offered in the matching view:
+  // line manager controls in the Line Manager view, Budget Owner controls in the Budget Owner view (decision 37).
+  const isLMFor = (obj) => proxyUser?.role === 'line_manager' && !!viewerEmail && obj.line_manager_email === viewerEmail;
+  const isBO2For = (obj) => proxyUser?.role === 'owner' && !!viewerEmail &&
     projects.some(p => p.id === obj.project_id && (p.budget_owner_2_email === viewerEmail || p.budget_owner_1_email === viewerEmail));
   const empAllocations = allocations.filter(a => a.employee_id === plan?.employee_id);
-  const totalWeighting = objectives.reduce((s, o) => s + (o.weighting || 0), 0);
-
-  // Recompute FTE % dynamically from quarterly values (same logic as FTEAllocation page)
-  const getYearlyAvg = (a) => {
-    if (a.q1_fte != null || a.q2_fte != null || a.q3_fte != null || a.q4_fte != null) {
-      return ((a.q1_fte || 0) + (a.q2_fte || 0) + (a.q3_fte || 0) + (a.q4_fte || 0)) / 4;
-    }
-    return a.yearly_average_fte || a.fte_value || 0;
-  };
-
-  const totalEmpFte = employee?.total_fte || 1;
-
-  // Check alignment
-  const alignmentData = useMemo(() => {
-    if (!empAllocations.length) return [];
-    return empAllocations.map(alloc => {
-      const objectivesForProject = objectives.filter(o => o.project_id === alloc.project_id);
-      const totalObjWeight = objectivesForProject.reduce((s, o) => s + (o.weighting || 0), 0);
-      const expectedWeight = Math.round((getYearlyAvg(alloc) / totalEmpFte) * 100);
-      return {
-        allocation: alloc,
-        expectedWeight,
-        actualWeight: totalObjWeight,
-        aligned: Math.abs(totalObjWeight - expectedWeight) <= 5,
-      };
-    });
-  }, [empAllocations, objectives, totalEmpFte]);
-
-  const isAligned = alignmentData.every(d => d.aligned) && totalWeighting === 100;
+  // §12.1–§12.3: the alignment and criteria shown here are the server's own check, the same one the
+  // submission gate runs, so the screen and the gate cannot disagree. Keyed under 'objectives' so any
+  // objective change refreshes it.
+  const { data: check } = useQuery({
+    queryKey: ['objectives', planId, 'alignment'],
+    queryFn: () => apiClient.plans.alignment(planId),
+    enabled: !!planId && planId !== 'create',
+  });
+  const alignmentData = useMemo(() => (check?.lines || []).map(l => ({
+    allocation: { project_code: l.project_code, project_name: l.project_name },
+    expectedWeight: l.expected,
+    actualWeight: l.weighting,
+    aligned: l.aligned,
+  })), [check]);
+  const totalWeighting = check?.total ?? objectives.reduce((s, o) => s + (o.weighting || 0), 0);
+  const isAligned = !!check?.aligned;
+  const criteriaErrors = check?.criteria_errors || [];
+  const canSubmit = isAligned && criteriaErrors.length === 0;
 
   const submitMutation = useMutation({
-    mutationFn: () => apiClient.entities.PerformancePlan.update(planId, {
-      status: 'submitted',
-      total_weighting: totalWeighting,
-      alignment_valid: isAligned,
-    }),
+    mutationFn: () => apiClient.plans.submit(planId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['plan', planId] });
       queryClient.invalidateQueries({ queryKey: ['plans'] });
       queryClient.invalidateQueries({ queryKey: ['objectives'] });
       toast.success('Plan submitted for approval');
     },
+    onError: (e) => toast.error([e.message, ...(e.details || [])].join(' — ')),
   });
 
   const deleteObjMutation = useMutation({
@@ -125,7 +114,7 @@ export default function PlanDetail() {
             </Button>
             <Button
               onClick={() => submitMutation.mutate()}
-              disabled={totalWeighting !== 100 || !isAligned || submitMutation.isPending}
+              disabled={!canSubmit || submitMutation.isPending}
               className="gap-2"
             >
               <Send className="w-4 h-4" /> Submit for Approval
@@ -137,7 +126,7 @@ export default function PlanDetail() {
             <Button variant="outline" onClick={() => setShowObjForm(true)} className="gap-2">
               <Plus className="w-4 h-4" /> Add Objective
             </Button>
-            <Button onClick={() => submitMutation.mutate()} disabled={totalWeighting !== 100 || submitMutation.isPending} className="gap-2">
+            <Button onClick={() => submitMutation.mutate()} disabled={!canSubmit || submitMutation.isPending} className="gap-2">
               <Send className="w-4 h-4" /> Re-submit
             </Button>
           </div>
@@ -150,11 +139,18 @@ export default function PlanDetail() {
         totalWeighting={totalWeighting}
         isAligned={isAligned}
       />
+      <FteSplitCard employeeId={plan.employee_id} year={plan.year} />
+      {(plan.status === 'draft' || plan.status === 'revision_requested') && (check?.errors?.length > 0 || criteriaErrors.length > 0) && (
+        <div className="mt-3 rounded-lg border border-chart-3/30 bg-chart-3/5 p-3 text-xs space-y-1">
+          <p className="font-semibold">Before this plan can be submitted:</p>
+          {[...(check?.errors || []), ...criteriaErrors].map((e, i) => <p key={i}>• {e}</p>)}
+        </div>
+      )}
 
-      {/* Objectives — BO viewers only see objectives in their cost centres */}
+      {/* Objectives — the employee and their LM see all; BO viewers see only objectives in their cost centres */}
       <div className="mt-6 space-y-4">
         {(() => {
-          const visibleObjectives = (isAdmin || isEmployeeLM)
+          const visibleObjectives = (isAdmin || isEmployeeLM || isPlanEmployee)
             ? objectives
             : objectives.filter(obj => isBO2For(obj));
           return (

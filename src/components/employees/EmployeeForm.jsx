@@ -3,36 +3,11 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useReferenceData } from '@/hooks/useReferenceData';
 
-const functions = [
-  { value: 'technical', label: 'Technical' },
-  { value: 'commercial', label: 'Commercial' },
-  { value: 'project_management', label: 'Project Management' },
-  { value: 'finance', label: 'Finance' },
-  { value: 'legal', label: 'Legal' },
-  { value: 'hse', label: 'HSE' },
-  { value: 'hr', label: 'HR' },
-  { value: 'it', label: 'IT' },
-  { value: 'executive', label: 'Executive' },
-  { value: 'operations', label: 'Operations' },
-  { value: 'engineering', label: 'Engineering' },
-  { value: 'procurement', label: 'Procurement' },
-];
-
-const departments = [
-  { value: 'corporate_services', label: 'Corporate Services' },
-  { value: 'development', label: 'Development' },
-  { value: 'executive', label: 'Executive' },
-  { value: 'finance', label: 'Finance' },
-  { value: 'grid', label: 'Grid' },
-  { value: 'hseq', label: 'HSEQ' },
-  { value: 'project_delivery', label: 'Project Delivery' },
-  { value: 'service', label: 'Service' },
-  { value: 'sales_marketing', label: 'Sales & Marketing' },
-  { value: 'technical_services', label: 'Technical Services' },
-];
-
+// Departments come from the department list and functions from the reference data (guide §10.5, §10.9).
 export default function EmployeeForm({ initial, onSubmit, isLoading }) {
+  const ref = useReferenceData();
   const [form, setForm] = useState({
     oa_number: initial?.oa_number || '',
     full_name: initial?.full_name || '',
@@ -87,7 +62,7 @@ export default function EmployeeForm({ initial, onSubmit, isLoading }) {
           <Select value={form.department} onValueChange={(v) => set('department', v)}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              {departments.map(d => <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>)}
+              {ref.options('department', initial?.department).map(d => <SelectItem key={d.code} value={d.code}>{d.label}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
@@ -96,7 +71,7 @@ export default function EmployeeForm({ initial, onSubmit, isLoading }) {
           <Select value={form['function']} onValueChange={(v) => set('function', v)}>
             <SelectTrigger><SelectValue placeholder="Select function..." /></SelectTrigger>
             <SelectContent>
-              {functions.map(f => <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>)}
+              {ref.options('fte_function', initial?.function).map(f => <SelectItem key={f.code} value={f.code}>{f.label}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>

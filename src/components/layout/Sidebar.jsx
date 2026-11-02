@@ -12,9 +12,15 @@ import {
   ChevronLeft,
   ChevronRight,
   CalendarCheck,
+  Building2,
+  ListChecks,
+  Briefcase,
+  ScrollText,
+  LogOut,
   Menu }
 from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/lib/AuthContext';
 import { Button } from '@/components/ui/button';
 
 const navSections = [
@@ -37,6 +43,7 @@ const navSections = [
     items: [
       { label: 'Performance Plans', icon: ClipboardList, path: '/performance-plans' },
       { label: 'Performance Approvals', icon: CheckSquare, path: '/approvals' },
+      { label: 'Budget Owner Portal', icon: Briefcase, path: '/budget-owner' },
     ]
   },
   {
@@ -44,6 +51,9 @@ const navSections = [
     items: [
       { label: 'Cost Centres', icon: FolderKanban, path: '/projects' },
       { label: 'Employees', icon: Users, path: '/employees' },
+      { label: 'Departments', icon: Building2, path: '/departments' },
+      { label: 'Reference Data', icon: ListChecks, path: '/reference-data' },
+      { label: 'Audit Log', icon: ScrollText, path: '/audit-log', adminOnly: true },
     ]
   },
 ];
@@ -51,6 +61,7 @@ const navSections = [
 
 export default function Sidebar({ collapsed, setCollapsed }) {
   const location = useLocation();
+  const { user, logout } = useAuth();
 
   return (
     <>
@@ -94,7 +105,7 @@ export default function Sidebar({ collapsed, setCollapsed }) {
                 <div className="border-t border-sidebar-border mx-2 mb-2" />
               )}
               <div className="space-y-0.5">
-                {section.items.map((item) => {
+                {section.items.filter(item => !item.adminOnly || user?.isAdmin).map((item) => {
                   const isActive = location.pathname === item.path;
                   return (
                     <Link
@@ -120,6 +131,22 @@ export default function Sidebar({ collapsed, setCollapsed }) {
 
         {/* Proxy Selector */}
         <ProxySelector collapsed={collapsed} />
+
+        {/* Signed-in user */}
+        <div className="px-3 py-2 border-t border-sidebar-border flex items-center gap-2">
+          {!collapsed && (
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-medium text-sidebar-foreground truncate">{user?.name}</p>
+              <p className="text-[10px] text-sidebar-foreground/50 truncate">{user?.email}</p>
+            </div>
+          )}
+          <button
+            onClick={logout}
+            title="Sign out"
+            className="p-2 rounded-lg text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent transition-colors">
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
 
         {/* Collapse toggle (desktop only) */}
         <div className="hidden lg:flex p-3 border-t border-sidebar-border">

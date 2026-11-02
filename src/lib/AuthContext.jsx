@@ -3,59 +3,36 @@ import { apiClient } from '@/api/apiClient';
 
 const AuthContext = createContext();
 
-export const AuthProvider = ({ children }) => {
+export const AuthProvider = ({ msal, scope, children }) => {
   const [user, setUser] = useState(null);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoadingAuth, setIsLoadingAuth] = useState(true);
   const [authError, setAuthError] = useState(null);
 
   useEffect(() => {
-    const token = localStorage.getItem('local_access_token');
-    if (!token) {
-      setIsLoadingAuth(false);
+    if (!msal.getActiveAccount()) {
+      msal.loginRedirect({ scopes: [scope] });
       return;
     }
     apiClient.auth.me()
-      .then(u => {
-        setUser(u);
-        setIsAuthenticated(true);
-      })
-      .catch(() => {
-        localStorage.removeItem('local_access_token');
-        setAuthError({ type: 'auth_required', message: 'Session expired' });
-      })
+      .then(setUser)
+      .catch(err => setAuthError({
+        type: err.status === 403 ? 'not_provisioned' : 'auth_failed',
+        message: err.message,
+      }))
       .finally(() => setIsLoadingAuth(false));
-  }, []);
+  }, [msal, scope]);
 
   const logout = () => {
-    setUser(null);
-    setIsAuthenticated(false);
-    apiClient.auth.logout();
-  };
-
-  const navigateToLogin = () => {
-    apiClient.auth.redirectToLogin();
-  };
-
-  // Called by the Login page after a successful login
-  const onLoginSuccess = (userData) => {
-    setUser(userData);
-    setIsAuthenticated(true);
-    setAuthError(null);
+    msal.logoutRedirect({ account: msal.getActiveAccount() });
   };
 
   return (
     <AuthContext.Provider value={{
       user,
-      isAuthenticated,
+      isAuthenticated: !!user,
       isLoadingAuth,
-      isLoadingPublicSettings: false,
       authError,
-      appPublicSettings: null,
       logout,
-      navigateToLogin,
-      onLoginSuccess,
-      checkAppState: () => {},
     }}>
       {children}
     </AuthContext.Provider>

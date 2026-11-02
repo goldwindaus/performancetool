@@ -8,7 +8,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
-import { Search, CheckSquare, Eye, Lock } from 'lucide-react';
+import { Search, CheckSquare, Eye } from 'lucide-react';
 
 export default function Approvals() {
   const [search, setSearch] = useState('');
@@ -106,7 +106,8 @@ export default function Approvals() {
         </div>
         <Tabs value={tab} onValueChange={setTab}>
           <TabsList>
-            <TabsTrigger value="action_required">Action Required {actionCount > 0 && `(${actionCount})`}</TabsTrigger>
+            {/* An administrator can act on none of these (decision 22), so the tab says what they are. */}
+            <TabsTrigger value="action_required">{viewerRole === 'admin' ? 'In Approval' : 'Action Required'} {actionCount > 0 && `(${actionCount})`}</TabsTrigger>
             <TabsTrigger value="approved">Approved</TabsTrigger>
             <TabsTrigger value="rejected">Rejected</TabsTrigger>
           </TabsList>

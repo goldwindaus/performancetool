@@ -32,6 +32,9 @@ export default function AllocationForm({ employees, projects, allocations, preSe
 
   const selectedEmployee = employees.find(e => e.id === employeeId);
   const selectedProject = projects.find(p => p.id === projectId);
+  const year = initial?.year || new Date().getFullYear();
+  // Guide §10.1: the ceiling is the employee's contracted FTE, not a literal 1.0. The server enforces it too.
+  const contractedFte = Number(selectedEmployee?.total_fte ?? preSelectedEmployee?.total_fte ?? 1);
 
   const filteredEmployees = useMemo(() => {
     if (!empSearch.trim()) return employees.filter(e => e.status === 'active');
@@ -47,11 +50,12 @@ export default function AllocationForm({ employees, projects, allocations, preSe
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
-  // Per-quarter capacity already used by this employee on OTHER projects (exclude current record when editing)
+  // Per-quarter capacity already used by this employee on OTHER projects in the same year (exclude current record when editing)
   const quarterlyUsed = useMemo(() => {
     if (!employeeId) return { q1: 0, q2: 0, q3: 0, q4: 0 };
     const empAllocs = allocations.filter(a =>
       a.employee_id === employeeId &&
+      a.year === year &&
       a.project_id !== projectId &&
       (!isEditing || a.id !== initial?.id)
     );
@@ -61,14 +65,14 @@ export default function AllocationForm({ employees, projects, allocations, preSe
       q3: empAllocs.reduce((s, a) => s + (a.q3_fte || 0), 0),
       q4: empAllocs.reduce((s, a) => s + (a.q4_fte || 0), 0),
     };
-  }, [employeeId, projectId, allocations, isEditing, initial]);
+  }, [employeeId, projectId, allocations, isEditing, initial, year]);
 
   const quarterlyRemaining = useMemo(() => ({
-    q1: Math.max(1 - quarterlyUsed.q1, 0),
-    q2: Math.max(1 - quarterlyUsed.q2, 0),
-    q3: Math.max(1 - quarterlyUsed.q3, 0),
-    q4: Math.max(1 - quarterlyUsed.q4, 0),
-  }), [quarterlyUsed]);
+    q1: Math.max(contractedFte - quarterlyUsed.q1, 0),
+    q2: Math.max(contractedFte - quarterlyUsed.q2, 0),
+    q3: Math.max(contractedFte - quarterlyUsed.q3, 0),
+    q4: Math.max(contractedFte - quarterlyUsed.q4, 0),
+  }), [quarterlyUsed, contractedFte]);
 
   const yearlyAverage = useMemo(() => {
     const vals = QUARTERS.map(q => Number(quarters[q]) || 0);
@@ -86,6 +90,7 @@ export default function AllocationForm({ employees, projects, allocations, preSe
       toast.success(isEditing ? 'Allocation updated' : 'Allocation added');
       onClose();
     },
+    onError: (err) => toast.error(err.message),
   });
 
   const handleSubmit = (e) => {
@@ -93,8 +98,8 @@ export default function AllocationForm({ employees, projects, allocations, preSe
 
     for (const q of QUARTERS) {
       const val = Number(quarters[q]) || 0;
-      if (val < 0 || val > 1) {
-        toast.error(`${QUARTER_LABELS[q]} FTE must be between 0 and 1`);
+      if (val < 0 || val > contractedFte + 0.001) {
+        toast.error(`${QUARTER_LABELS[q]} FTE must be between 0 and the contracted ${contractedFte.toFixed(2)}`);
         return;
       }
       if (val > quarterlyRemaining[q] + 0.001) {
@@ -110,7 +115,7 @@ export default function AllocationForm({ employees, projects, allocations, preSe
 
     // Prevent duplicate employee+project allocation
     if (!isEditing) {
-      const duplicate = allocations.find(a => a.employee_id === employeeId && a.project_id === projectId);
+      const duplicate = allocations.find(a => a.employee_id === employeeId && a.project_id === projectId && a.year === year);
       if (duplicate) {
         toast.error(`${selectedEmployee?.full_name} already has an allocation for ${selectedProject?.code}. Edit the existing one instead.`);
         return;
@@ -137,7 +142,7 @@ export default function AllocationForm({ employees, projects, allocations, preSe
       yearly_average_fte: yearlyAverage,
       fte_value: yearlyAverage,
       percentage: Math.round((yearlyAverage / totalFTE) * 100),
-      year: initial?.year || new Date().getFullYear(),
+      year,
     });
   };
 
@@ -189,8 +194,8 @@ export default function AllocationForm({ employees, projects, allocations, preSe
             {projects.filter(p => {
               if (p.status !== 'active') return false;
               if (!employeeId || isEditing) return true;
-              // Exclude projects already allocated to this employee
-              return !allocations.some(a => a.employee_id === employeeId && a.project_id === p.id);
+              // Exclude projects already allocated to this employee this year
+              return !allocations.some(a => a.employee_id === employeeId && a.project_id === p.id && a.year === year);
             }).map(p => (
               <SelectItem key={p.id} value={p.id}>{p.code} — {p.name}</SelectItem>
             ))}
@@ -203,7 +208,7 @@ export default function AllocationForm({ employees, projects, allocations, preSe
           <div>
             <p className="text-xs font-semibold">Quarterly FTE Allocation</p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Enter FTE per quarter (0–1). Capacity shown is remaining across <em>all</em> cost centres for this employee.
+              Enter FTE per quarter (0–{contractedFte.toFixed(2)}, the contracted FTE). Capacity shown is remaining across <em>all</em> cost centres for this employee in {year}.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -221,7 +226,7 @@ export default function AllocationForm({ employees, projects, allocations, preSe
                     type="number"
                     step="0.01"
                     min="0"
-                    max="1"
+                    max={contractedFte}
                     value={quarters[q]}
                     onChange={(e) => setQuarter(q, e.target.value)}
                     className={isOver ? 'border-destructive focus-visible:ring-destructive' : ''}

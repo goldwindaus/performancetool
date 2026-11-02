@@ -24,12 +24,20 @@ export default function FTEApprovals() {
 
   const viewerEmail = proxyUser?.email;
   const isAdmin = !proxyUser;
+  // §11.2: decisions are offered in the Department Head view only; every other view of this page is read-only.
+  const canDecide = proxyUser?.role === 'department_head';
 
   // Filter actuals based on role
   const scopedActuals = useMemo(() => {
     if (isAdmin) return actuals;
 
-    if (proxyUser.role === 'budget_owner') {
+    // §11.2: a Department Head sees and decides the actuals they approve.
+    if (proxyUser.role === 'department_head') {
+      return actuals.filter(a => a.approver_email === viewerEmail);
+    }
+
+    // The Budget Owner sees what is charged to their cost centres, read-only.
+    if (proxyUser.role === 'owner') {
       const myProjectIds = new Set(
         projects.filter(p => p.budget_owner_2_email === viewerEmail || p.budget_owner_1_email === viewerEmail).map(p => p.id)
       );
@@ -76,7 +84,9 @@ export default function FTEApprovals() {
     <div>
       <PageHeader
         title="FTE Approvals"
-        description="Review and approve monthly FTE actuals"
+        description={proxyUser?.role === 'department_head'
+          ? 'Approve or reject the monthly FTE actuals of your department'
+          : 'Monthly FTE actuals and their approval status. Each is approved by the employee\'s Department Head'}
       />
 
       {/* Stats */}
@@ -146,7 +156,7 @@ export default function FTEApprovals() {
                   <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 px-1">{name}</p>
                   <div className="space-y-2">
                     {empActuals.map(actual => (
-                      <ActualCard key={actual.id} actual={actual} currentUserEmail={viewerEmail} isAdmin={isAdmin} />
+                      <ActualCard key={actual.id} actual={actual} currentUserEmail={viewerEmail} isAdmin={isAdmin} canDecide={canDecide} />
                     ))}
                   </div>
                 </div>
@@ -176,6 +186,7 @@ export default function FTEApprovals() {
                     actuals={projActuals}
                     currentUserEmail={viewerEmail}
                     isAdmin={isAdmin}
+                    canDecide={canDecide}
                   />
                 ))}
             </div>

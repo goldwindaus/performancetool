@@ -12,7 +12,8 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': {
-        target: 'http://localhost:3001',
+        // EPMT_API_PORT lets local development use another port when Windows reserves 3001.
+        target: `http://localhost:${process.env.EPMT_API_PORT || 3001}`,
         changeOrigin: true,
       },
     },

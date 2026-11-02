@@ -9,8 +9,7 @@ import {
   ClipboardList,
   CheckSquare,
   AlertTriangle,
-  ArrowRight,
-  Wind
+  ArrowRight
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -49,19 +48,22 @@ export default function Dashboard() {
 
   const activeProjects = projects.filter(p => p.status === 'active');
   const activeEmployees = employees.filter(e => e.status === 'active');
-  const pendingApprovals = objectives.filter(o => o.approval_status === 'pending' || o.approval_status === 'adjustment_proposed');
+  // Objectives still moving through approval (§12.5): anything not yet agreed or rejected.
+  const pendingApprovals = objectives.filter(o => ['pending_line_manager_review', 'pending_budget_owner_2_review',
+    'lm_adjustment_proposed', 'bo2_adjustment_proposed', 'pending_employee_acknowledgment'].includes(o.approval_status));
   const plansSubmitted = plans.filter(p => p.status === 'submitted' || p.status === 'approved');
 
-  // Employees without full allocation (use yearly_average_fte)
-  const employeeAllocations = {};
-  allocations.forEach(a => {
-    if (!employeeAllocations[a.employee_id]) employeeAllocations[a.employee_id] = 0;
-    employeeAllocations[a.employee_id] += (a.yearly_average_fte ?? a.fte_value ?? 0);
+  // FR-28 (guide §11.3): an employee whose forecast for this year falls short of contracted FTE in any
+  // quarter is flagged. It does not block anything (PCR-FIN-01 #3 not approved).
+  const quarterTotals = {};
+  allocations.filter(a => a.year === currentYear).forEach(a => {
+    const t = quarterTotals[a.employee_id] ||= [0, 0, 0, 0];
+    ['q1_fte', 'q2_fte', 'q3_fte', 'q4_fte'].forEach((q, i) => { t[i] += a[q] || 0; });
   });
 
   const underAllocated = activeEmployees.filter(e => {
-    const allocated = employeeAllocations[e.id] || 0;
-    return allocated < (e.total_fte || 1) - 0.01;
+    const t = quarterTotals[e.id] || [0, 0, 0, 0];
+    return t.some(v => v < (e.total_fte || 1) - 0.01);
   });
 
   const plansWithIssues = plans.filter(p => !p.alignment_valid && p.status !== 'draft');

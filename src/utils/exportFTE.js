@@ -17,9 +17,13 @@ export function exportActualsToSheet(actuals) {
     'Final FTE': a.adjusted_fte ?? a.actual_fte ?? '',
     'Status': a.status || '',
     'Employee Notes': a.notes || '',
-    'BO2 Adjustment Note': a.adjustment_note || '',
-    'Budget Owner 2': a.budget_owner_2_name || '',
-    'Budget Owner 2 Email': a.budget_owner_2_email || '',
+    // §11.2: decided by the Department Head; the Budget Owner is shown for the cost centre only.
+    'Approver Note': a.adjustment_note || '',
+    'Department Head (approver)': a.approver_name || '',
+    'Decided By': a.decided_by_name || '',
+    'Decided At': a.decided_at ? String(a.decided_at).slice(0, 10) : '',
+    'Budget Owner': a.budget_owner_2_name || '',
+    'Budget Owner Email': a.budget_owner_2_email || '',
   }));
   rows.sort((a, b) => {
     if (a['Year'] !== b['Year']) return a['Year'] - b['Year'];
@@ -106,4 +110,13 @@ export function exportFTEToExcel({ allocations, employees, projects, actuals = [
 
   const fileName = `FTE_Allocations_${new Date().getFullYear()}_${new Date().toISOString().slice(0, 10)}.xlsx`;
   XLSX.writeFile(wb, fileName);
+}
+// Decision 29: Finance's month-end export, after entry and Department Head approval close on the 25th.
+export function exportMonthActualsToExcel(actuals, year, month) {
+  const ws = exportActualsToSheet(actuals);
+  if (!ws) return false;
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Monthly Actuals');
+  XLSX.writeFile(wb, `FTE_Actuals_${year}-${String(month).padStart(2, '0')}.xlsx`);
+  return true;
 }

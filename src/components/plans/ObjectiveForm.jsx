@@ -11,19 +11,16 @@ import { toast } from 'sonner';
 import { useSmartFieldFeedback } from '@/hooks/useSmartFieldFeedback';
 import { findActiveLineManager } from '@/utils/approvalHelpers';
 import SmartFieldFeedback from '@/components/plans/SmartFieldFeedback';
+import { useTierLabels } from '@/hooks/useReferenceData';
 
 export default function ObjectiveForm({ planId, employeeId, employeeName, employee, employees = [], projects, allocations, existingObjectives, initial, year, onClose }) {
+  const tiers = useTierLabels();
   const [form, setForm] = useState({
     project_id: initial?.project_id || '',
     title: initial?.title || '',
     description: initial?.description || '',
     weighting: initial?.weighting || '',
     kpi_target: initial?.kpi_target || '',
-    specific: initial?.specific || '',
-    measurable: initial?.measurable || '',
-    achievable: initial?.achievable || '',
-    relevant: initial?.relevant || '',
-    time_bound: initial?.time_bound || '',
     eval_meeting_expectations: initial?.eval_meeting_expectations || '',
     eval_exceeds_expectations: initial?.eval_exceeds_expectations || '',
     eval_outstanding: initial?.eval_outstanding || '',
@@ -108,11 +105,6 @@ export default function ObjectiveForm({ planId, employeeId, employeeName, employ
       description: form.description,
       weighting,
       kpi_target: form.kpi_target,
-      specific: form.specific,
-      measurable: form.measurable,
-      achievable: form.achievable,
-      relevant: form.relevant,
-      time_bound: form.time_bound,
       eval_meeting_expectations: form.eval_meeting_expectations,
       eval_exceeds_expectations: form.eval_exceeds_expectations,
       eval_outstanding: form.eval_outstanding,
@@ -183,7 +175,7 @@ export default function ObjectiveForm({ planId, employeeId, employeeName, employ
         <div className="space-y-3">
           <div className="space-y-1.5">
             <Label className="text-xs flex items-center gap-2">
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700">Meeting Expectations</span>
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700">{tiers.ME}</span>
               What does meeting expectations look like?
             </Label>
             <Textarea value={form.eval_meeting_expectations} onChange={(e) => set('eval_meeting_expectations', e.target.value)} rows={2} placeholder="Describe the standard required to meet expectations..." />
@@ -191,7 +183,7 @@ export default function ObjectiveForm({ planId, employeeId, employeeName, employ
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs flex items-center gap-2">
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-green-100 text-green-700">Exceeds Expectations</span>
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-green-100 text-green-700">{tiers.EE}</span>
               What does exceeding expectations look like?
             </Label>
             <Textarea value={form.eval_exceeds_expectations} onChange={(e) => set('eval_exceeds_expectations', e.target.value)} rows={2} placeholder="Describe what going above and beyond looks like..." />
@@ -199,7 +191,7 @@ export default function ObjectiveForm({ planId, employeeId, employeeName, employ
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs flex items-center gap-2">
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-100 text-purple-700">Outstanding</span>
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-100 text-purple-700">{tiers.OS}</span>
               What does outstanding performance look like?
             </Label>
             <Textarea value={form.eval_outstanding} onChange={(e) => set('eval_outstanding', e.target.value)} rows={2} placeholder="Describe truly exceptional delivery..." />

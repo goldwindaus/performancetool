@@ -8,27 +8,11 @@ import { Input } from '@/components/ui/input';
 import { Edit2, Send, Plus, X } from 'lucide-react';
 
 import { toast } from 'sonner';
+import { useReferenceData } from '@/hooks/useReferenceData';
 
 const MONTH_LABELS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
 
-const DEPT_LABELS = {
-  corporate_services: 'Corporate Services', development: 'Development', executive: 'Executive',
-  finance: 'Finance', grid: 'Grid', hseq: 'HSEQ', project_delivery: 'Project Delivery',
-  service: 'Service', sales_marketing: 'Sales & Marketing', technical_services: 'Technical Services',
-};
-
-const FUNC_LABELS = {
-  technical: 'Technical', commercial: 'Commercial', project_management: 'Project Mgmt',
-  finance: 'Finance', legal: 'Legal', hse: 'HSE', hr: 'HR', it: 'IT',
-  executive: 'Executive', operations: 'Operations', engineering: 'Engineering', procurement: 'Procurement',
-};
-
-const currentMonth = new Date().getMonth() + 1;
 const currentYear = new Date().getFullYear();
-
-// Previous month (handle Jan → Dec of prev year)
-const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
-const prevMonthYear = currentMonth === 1 ? currentYear - 1 : currentYear;
 
 function getForecastForMonth(allocation, month) {
   if (month <= 3) return allocation.q1_fte || 0;
@@ -37,15 +21,20 @@ function getForecastForMonth(allocation, month) {
   return allocation.q4_fte || 0;
 }
 
-function getMonthColor(actual, isEditing, month) {
-  if (isEditing && month === prevMonth) return 'text-foreground';
+function getMonthColor(actual, isEditing, month, editMonth) {
+  if (isEditing && month === editMonth) return 'text-foreground';
   if (!actual || actual.status === 'draft') return 'text-foreground';
   if (actual.status === 'approved' || actual.status === 'adjusted') return 'text-green-600 font-bold';
   return 'text-orange-500 font-bold';
 }
 
-export default function EmployeeActualsCard({ employee, allocations, actualsMap, year, projMap, empMap, readOnly }) {
+// `period` is the month open for entry ({ year, month, closes_on }), or null when none is open. The
+// variable names below keep "prevMonth" from when the editable month was always the previous one.
+export default function EmployeeActualsCard({ employee, allocations, actualsMap, year, projMap, empMap, readOnly, period, isAdmin }) {
+  const prevMonth = period?.month ?? 0;
+  const prevMonthYear = period?.year ?? 0;
   const qc = useQueryClient();
+  const ref = useReferenceData();
   const [editing, setEditing] = useState(false);
   const [draftValues, setDraftValues] = useState({});
   const [extraRows, setExtraRows] = useState([]); // [{tempId, project_id, project_code, project_name, fte}]
@@ -53,7 +42,8 @@ export default function EmployeeActualsCard({ employee, allocations, actualsMap,
   const [showPicker, setShowPicker] = useState(false);
 
   const editableYear = year || currentYear;
-  const canEdit = editableYear === prevMonthYear;
+  const canEdit = !!period && editableYear === prevMonthYear;
+  const maxFte = Number(employee.total_fte || 1);
 
   // Derive ad-hoc projects from actualsMap that have no corresponding allocation
   const adHocProjects = useMemo(() => {
@@ -127,7 +117,7 @@ export default function EmployeeActualsCard({ employee, allocations, actualsMap,
     const extraIds = new Set(extraRows.map(r => r.project_id));
     const q = projectSearch.toLowerCase();
     return Object.values(projMap)
-      .filter(p => !allocatedIds.has(p.id) && !adHocIds.has(p.id) && !extraIds.has(p.id))
+      .filter(p => p.status === 'active' && !allocatedIds.has(p.id) && !adHocIds.has(p.id) && !extraIds.has(p.id))
       .filter(p => !q || p.code?.toLowerCase().includes(q) || p.name?.toLowerCase().includes(q))
       .slice(0, 20);
   }, [projMap, allocations, extraRows, projectSearch]);
@@ -138,20 +128,33 @@ export default function EmployeeActualsCard({ employee, allocations, actualsMap,
       const adHocTotal = adHocProjects.reduce((sum, row) => sum + (parseFloat(values[`adhoc_${row.project_id}`]) || 0), 0);
       const extraTotal = extra.reduce((sum, r) => sum + (parseFloat(r.fte) || 0), 0);
       const total = allocTotal + adHocTotal + extraTotal;
-      const maxFte = employee.total_fte || 1;
-      if (total > maxFte + 0.001) throw new Error(`Total FTE (${total.toFixed(2)}) exceeds capacity of ${maxFte.toFixed(2)}. Please adjust before submitting.`);
+      // Decision 32: the month must total contracted FTE to be submitted; a draft may be partial but not above it.
+      if (total > maxFte + 0.001) throw new Error(`Total FTE (${total.toFixed(2)}) exceeds the contracted ${maxFte.toFixed(2)}. Please adjust.`);
+      if (submitMode && Math.abs(total - maxFte) > 0.001) throw new Error(`Total FTE (${total.toFixed(2)}) must equal the contracted ${maxFte.toFixed(2)} to submit.`);
+
+      // Submitting sends the whole month at once, so the server checks the total (POST /api/fte/actuals/submit-month).
+      if (submitMode) {
+        const rows = [
+          ...allocations.map(alloc => ({ project_id: alloc.project_id, actual_fte: parseFloat(values[alloc.id]) })),
+          ...adHocProjects.map(row => ({ project_id: row.project_id, actual_fte: parseFloat(values[`adhoc_${row.project_id}`]) }))
+            .filter(r => !isNaN(r.actual_fte)),
+          ...extra.map(r => ({ project_id: r.project_id, actual_fte: parseFloat(r.fte) })),
+        ];
+        await apiClient.fte.submitMonth(employee.id, prevMonthYear, prevMonth, rows);
+        return;
+      }
 
       const emp = empMap?.[employee.id] || employee;
 
       const ops = allocations.map(async alloc => {
         const val = parseFloat(values[alloc.id]);
-        if (isNaN(val) || val < 0 || val > 1) throw new Error(`FTE must be 0–1 for ${alloc.project_name}`);
+        if (isNaN(val) || val < 0 || val > maxFte) throw new Error(`FTE must be 0–${maxFte.toFixed(2)} for ${alloc.project_name}`);
         const actual = actualsMap[`${alloc.project_id}_${prevMonth}`];
         const forecast = getForecastForMonth(alloc, prevMonth);
         const proj = projMap?.[alloc.project_id] || {};
         if (actual) {
           const isManagerApproved = actual.status === 'approved' || actual.status === 'adjusted';
-          if (isManagerApproved) return apiClient.entities.FTEActual.update(actual.id, { actual_fte: val });
+          if (isManagerApproved) return isAdmin ? apiClient.entities.FTEActual.update(actual.id, { actual_fte: val }) : null;
           return apiClient.entities.FTEActual.update(actual.id, { actual_fte: val, adjusted_fte: null, adjustment_note: null, status: submitMode ? 'submitted' : 'draft' });
         } else {
           return apiClient.entities.FTEActual.create({
@@ -178,14 +181,14 @@ export default function EmployeeActualsCard({ employee, allocations, actualsMap,
         const actual = actualsMap[`${row.project_id}_${prevMonth}`];
         if (!actual || isNaN(val)) return;
         const isManagerApproved = actual.status === 'approved' || actual.status === 'adjusted';
-        if (isManagerApproved) return apiClient.entities.FTEActual.update(actual.id, { actual_fte: val });
+        if (isManagerApproved) return isAdmin ? apiClient.entities.FTEActual.update(actual.id, { actual_fte: val }) : null;
         return apiClient.entities.FTEActual.update(actual.id, { actual_fte: val, adjusted_fte: null, adjustment_note: null, status: submitMode ? 'submitted' : 'draft' });
       });
 
       // Handle extra (ad-hoc) rows
       const extraOps = extra.map(async row => {
         const val = parseFloat(row.fte);
-        if (isNaN(val) || val < 0 || val > 1) throw new Error(`FTE must be 0–1 for ${row.project_name}`);
+        if (isNaN(val) || val < 0 || val > maxFte) throw new Error(`FTE must be 0–${maxFte.toFixed(2)} for ${row.project_name}`);
         const proj = projMap?.[row.project_id] || {};
         return apiClient.entities.FTEActual.create({
           employee_id: employee.id,
@@ -229,11 +232,11 @@ export default function EmployeeActualsCard({ employee, allocations, actualsMap,
             <div>
               <div className="flex items-center gap-2">
                 <p className="font-semibold text-sm">{employee.full_name}</p>
-                {employee.department && <Badge variant="outline" className="text-[10px]">{DEPT_LABELS[employee.department] || employee.department}</Badge>}
+                {employee.department && <Badge variant="outline" className="text-[10px]">{ref.label('department', employee.department)}</Badge>}
               </div>
               <div className="flex items-center gap-2 mt-0.5">
                 <p className="text-xs text-muted-foreground">{employee.oa_number} · {employee.position}</p>
-                {employee.function && <Badge variant="secondary" className="text-[10px]">{FUNC_LABELS[employee.function] || employee.function}</Badge>}
+                {employee.function && <Badge variant="secondary" className="text-[10px]">{ref.label('fte_function', employee.function)}</Badge>}
               </div>
             </div>
           </div>
@@ -308,7 +311,7 @@ export default function EmployeeActualsCard({ employee, allocations, actualsMap,
                     }
 
                     const displayValue = actual?.adjusted_fte ?? (actual?.actual_fte != null ? actual.actual_fte : forecast);
-                    const colorClass = getMonthColor(actual, editing, month);
+                    const colorClass = getMonthColor(actual, editing, month, prevMonth);
                     return (
                       <td key={month} className="text-center py-2 px-1">
                         <span className={`${colorClass} text-xs`}>
@@ -363,7 +366,7 @@ export default function EmployeeActualsCard({ employee, allocations, actualsMap,
                       );
                     }
                     const displayValue = actual?.adjusted_fte ?? actual?.actual_fte ?? 0;
-                    const colorClass = getMonthColor(actual, editing, month);
+                    const colorClass = getMonthColor(actual, editing, month, prevMonth);
                     return (
                       <td key={month} className="text-center py-2 px-1">
                         <span className={`${colorClass} text-xs`}>{displayValue > 0 ? displayValue.toFixed(2) : '—'}</span>

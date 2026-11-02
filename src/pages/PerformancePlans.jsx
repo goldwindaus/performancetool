@@ -4,11 +4,10 @@ import { apiClient } from '@/api/apiClient';
 import { useProxy } from '@/lib/ProxyContext';
 import { Link } from 'react-router-dom';
 import PageHeader from '@/components/shared/PageHeader';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Progress } from '@/components/ui/progress';
 import { Search, ClipboardList, Plus, ArrowRight, CheckCircle2, AlertCircle, Clock, FileEdit } from 'lucide-react';
 
 const statusConfig = {

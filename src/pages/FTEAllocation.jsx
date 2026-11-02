@@ -4,6 +4,8 @@ import { apiClient } from '@/api/apiClient';
 import { useProxy } from '@/lib/ProxyContext';
 import PageHeader from '@/components/shared/PageHeader';
 import AllocationForm from '@/components/allocation/AllocationForm';
+import ForecastUploadDialog from '@/components/allocation/ForecastUploadDialog';
+import { useAuth } from '@/lib/AuthContext';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,26 +14,12 @@ import { Progress } from '@/components/ui/progress';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Plus, Search, Trash2, Users, FolderKanban, CalendarDays, BarChart2, Filter, Download } from 'lucide-react';
+import { Plus, Search, Trash2, Users, FolderKanban, CalendarDays, BarChart2, Filter, Download, Upload } from 'lucide-react';
 import { exportFTEToExcel } from '@/utils/exportFTE';
 import { useState, useMemo } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Checkbox } from '@/components/ui/checkbox';
-
-const DEPARTMENTS = [
-  { value: 'corporate_services', label: 'Corporate Services' },
-  { value: 'development', label: 'Development' },
-  { value: 'executive', label: 'Executive' },
-  { value: 'finance', label: 'Finance' },
-  { value: 'grid', label: 'Grid' },
-  { value: 'hseq', label: 'HSEQ' },
-  { value: 'project_delivery', label: 'Project Delivery' },
-  { value: 'service', label: 'Service' },
-  { value: 'sales_marketing', label: 'Sales & Marketing' },
-  { value: 'technical_services', label: 'Technical Services' },
-];
-const deptLabels = Object.fromEntries(DEPARTMENTS.map(d => [d.value, d.label]));
-const functionLabels = { technical: 'Technical', commercial: 'Commercial', project_management: 'Project Mgmt', finance: 'Finance', legal: 'Legal', hse: 'HSE', hr: 'HR', it: 'IT', executive: 'Executive', operations: 'Operations', engineering: 'Engineering', procurement: 'Procurement' };
+import { useReferenceData } from '@/hooks/useReferenceData';
 import { toast } from 'sonner';
 
 const QUARTERS = ['q1', 'q2', 'q3', 'q4'];
@@ -55,8 +43,11 @@ export default function FTEAllocation() {
   const [showForm, setShowForm] = useState(false);
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const [editingAllocation, setEditingAllocation] = useState(null);
+  const [showUpload, setShowUpload] = useState(false);
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const { proxyUser } = useProxy();
+  const ref = useReferenceData();
 
   const toggleDept = (val) => setSelectedDepts(prev => prev.includes(val) ? prev.filter(d => d !== val) : [...prev, val]);
   const toggleStage = (val) => setSelectedStages(prev => prev.includes(val) ? prev.filter(s => s !== val) : [...prev, val]);
@@ -111,7 +102,7 @@ export default function FTEAllocation() {
   // Proxy visibility scoping
   const visibleProjectIds = useMemo(() => {
     if (!proxyUser) return null;
-    if (proxyUser.role === 'budget_owner' || (proxyUser.role !== 'employee' && proxyUser.role !== 'line_manager')) {
+    if (proxyUser.role === 'owner' || (proxyUser.role !== 'employee' && proxyUser.role !== 'line_manager')) {
       const myProjects = projects.filter(p => p.budget_owner_2_email === proxyUser.email || p.budget_owner_1_email === proxyUser.email);
       if (myProjects.length > 0) return new Set(myProjects.map(p => p.id));
     }
@@ -180,6 +171,11 @@ export default function FTEAllocation() {
   return (
     <div>
       <PageHeader title="Annual FTE Forecast" description="Allocate employees to projects and overheads">
+        {user?.canUploadForecast && (
+          <Button variant="outline" onClick={() => setShowUpload(true)} className="gap-2">
+            <Upload className="w-4 h-4" /> Upload Forecast
+          </Button>
+        )}
         {isAdmin && (
           <Button variant="outline" onClick={() => exportFTEToExcel({ allocations, employees, projects, actuals: allActuals })} className="gap-2">
             <Download className="w-4 h-4" /> Export Excel
@@ -220,9 +216,9 @@ export default function FTEAllocation() {
               </Button>
             </PopoverTrigger>
             <PopoverContent className="w-52 p-2" align="end">
-              {DEPARTMENTS.map(d => (
-                <div key={d.value} className="flex items-center gap-2 py-1.5 px-2 rounded hover:bg-muted cursor-pointer" onClick={() => toggleDept(d.value)}>
-                  <Checkbox checked={selectedDepts.includes(d.value)} onCheckedChange={() => toggleDept(d.value)} />
+              {ref.options('department').map(d => (
+                <div key={d.code} className="flex items-center gap-2 py-1.5 px-2 rounded hover:bg-muted cursor-pointer" onClick={() => toggleDept(d.code)}>
+                  <Checkbox checked={selectedDepts.includes(d.code)} onCheckedChange={() => toggleDept(d.code)} />
                   <span className="text-sm">{d.label}</span>
                 </div>
               ))}
@@ -287,11 +283,11 @@ export default function FTEAllocation() {
                         <div>
                           <div className="flex items-center gap-2">
                             <p className="font-semibold text-sm">{employee.full_name}</p>
-                            {employee.department && <Badge variant="outline" className="text-[10px]">{deptLabels[employee.department] || employee.department}</Badge>}
+                            {employee.department && <Badge variant="outline" className="text-[10px]">{ref.label('department', employee.department)}</Badge>}
                           </div>
                           <div className="flex items-center gap-2 mt-0.5">
                             <p className="text-xs text-muted-foreground">{employee.oa_number} · {employee.position}</p>
-                            {(employee['function'] || employee.fte_function) && <Badge variant="secondary" className="text-[10px]">{functionLabels[employee['function'] || employee.fte_function] || employee['function'] || employee.fte_function}</Badge>}
+                            {(employee['function'] || employee.fte_function) && <Badge variant="secondary" className="text-[10px]">{ref.label('fte_function', employee['function'] || employee.fte_function)}</Badge>}
                           </div>
                         </div>
                       </div>
@@ -310,7 +306,7 @@ export default function FTEAllocation() {
                               {qTotals.map((qt, i) => (
                                 <div key={i} className="text-center">
                                   <p className="text-[9px] text-muted-foreground">{Q_LABELS[i]}</p>
-                                  <p className={`text-xs font-bold ${qt > 1 ? 'text-destructive' : qt >= 0.99 ? 'text-accent' : 'text-chart-3'}`}>{qt.toFixed(2)}</p>
+                                  <p className={`text-xs font-bold ${qt > total + 0.001 ? 'text-destructive' : qt >= total - 0.01 ? 'text-accent' : 'text-chart-3'}`}>{qt.toFixed(2)}</p>
                                 </div>
                               ))}
                             </div>
@@ -321,7 +317,7 @@ export default function FTEAllocation() {
                             variant="outline"
                             size="sm"
                             onClick={() => { setSelectedEmployee(employee); setShowForm(true); }}
-                            disabled={remaining < 0.01}
+                            disabled={remaining < 0.01 || employee.status === 'inactive'}
                           >
                             <Plus className="w-3.5 h-3.5 mr-1" /> Allocate
                           </Button>
@@ -335,9 +331,9 @@ export default function FTEAllocation() {
                           <div key={i}>
                             <div className="flex justify-between text-[10px] text-muted-foreground mb-0.5">
                               <span>{Q_LABELS[i]}</span>
-                              <span>{qt.toFixed(2)}/1.0</span>
+                              <span>{qt.toFixed(2)}/{total.toFixed(1)}</span>
                             </div>
-                            <Progress value={Math.min(qt * 100, 100)} className="h-1.5" />
+                            <Progress value={Math.min((qt / total) * 100, 100)} className="h-1.5" />
                           </div>
                         ))}
                       </div>
@@ -458,7 +454,7 @@ export default function FTEAllocation() {
                            {projAllocs.filter(a => selectedDepts.length === 0 || selectedDepts.includes(empMap[a.employee_id]?.department)).map(a => (
                              <TableRow key={a.id}>
                               <TableCell className="font-medium text-sm">{a.employee_name}</TableCell>
-                              <TableCell className="text-xs text-muted-foreground">{deptLabels[empMap[a.employee_id]?.department] || '—'}</TableCell>
+                              <TableCell className="text-xs text-muted-foreground">{ref.label('department', empMap[a.employee_id]?.department) || '—'}</TableCell>
                               <TableCell className="text-xs text-muted-foreground">{empMap[a.employee_id]?.position || '—'}</TableCell>
                               <TableCell className="text-xs font-mono text-muted-foreground">{a.employee_oa}</TableCell>
                               {displayMode === 'quarterly' ? (
@@ -504,6 +500,7 @@ export default function FTEAllocation() {
           />
         </DialogContent>
       </Dialog>
+      <ForecastUploadDialog open={showUpload} onClose={() => setShowUpload(false)} />
     </div>
   );
 }

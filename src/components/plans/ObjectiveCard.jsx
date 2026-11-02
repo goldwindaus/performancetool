@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { Pencil, Trash2, CheckCircle2, Clock, AlertCircle, MessageSquare, ChevronDown, ChevronUp, Save, User, Briefcase, History } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTierLabels } from '@/hooks/useReferenceData';
 
 const approvalConfig = {
   pending:                         { label: 'Pending',                    color: 'bg-muted text-muted-foreground',           icon: Clock },
@@ -25,7 +26,7 @@ const approvalConfig = {
   rejected_by_budget_owner_2:      { label: 'Rejected by Budget Owner',  color: 'bg-destructive/15 text-destructive',      icon: AlertCircle },
 };
 
-const SCORE_OPTIONS = ['Outstanding', 'Exceeds Expectations', 'Meeting Expectations', 'Needs Improvement', 'Unsatisfactory'];
+const SCORE_OPTIONS = ['Outstanding', 'Exceeding Expectations', 'Meeting Expectations', 'Needs Improvement', 'Unsatisfactory'];
 
 function FeedbackHistory({ entries, accentColor, expanded, onToggle, canDelete, onDelete }) {
   if (!entries || entries.length === 0) {
@@ -36,12 +37,12 @@ function FeedbackHistory({ entries, accentColor, expanded, onToggle, canDelete, 
   return (
     <div className="space-y-2">
       {toShow.map((entry, i) => (
-        <div key={i} className={`rounded-lg border p-3 ${accentColor} relative group`}>
+        <div key={entry.id || i} className={`rounded-lg border p-3 ${accentColor} relative group`}>
           <div className="flex items-start justify-between gap-2">
             <p className="text-[10px] text-muted-foreground mb-1">{new Date(entry.date).toLocaleString()}</p>
             {canDelete && (
               <button
-                onClick={() => onDelete(entry.date)}
+                onClick={() => onDelete(entry.id)}
                 className="text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0"
                 title="Delete this entry"
               >
@@ -63,6 +64,7 @@ function FeedbackHistory({ entries, accentColor, expanded, onToggle, canDelete, 
 }
 
 export default function ObjectiveCard({ objective, onEdit, onDelete, editable, viewerEmail, isAdmin, isLM, isBO2 }) {
+  const tiers = useTierLabels();
   const qc = useQueryClient();
   const ac = approvalConfig[objective.approval_status] || approvalConfig.pending;
   const ApprovalIcon = ac.icon;
@@ -79,56 +81,45 @@ export default function ObjectiveCard({ objective, onEdit, onDelete, editable, v
   const [lmHistoryExpanded, setLmHistoryExpanded] = useState(false);
   const [bo2HistoryExpanded, setBo2HistoryExpanded] = useState(false);
 
-  const buildHistory = (historyField, legacyText, legacyDate) => {
-    if (historyField && historyField.length > 0) return historyField;
-    if (legacyText) return [{ text: legacyText, date: legacyDate || new Date().toISOString() }];
-    return [];
-  };
-
-  const lmHistory = buildHistory(objective.lm_feedback_history, objective.lm_feedback, objective.lm_feedback_updated);
-  const bo2History = buildHistory(objective.bo2_feedback_history, objective.bo2_feedback, objective.bo2_feedback_updated);
+  const lmHistory = objective.lm_feedback_history || [];
+  const bo2History = objective.bo2_feedback_history || [];
 
   const updateMutation = useMutation({
-    mutationFn: (data) => apiClient.entities.Objective.update(objective.id, data),
+    mutationFn: (call) => call(),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['objectives'] }),
+    onError: (err) => toast.error(err.message),
   });
 
-  const saveLmFeedback = () => {
-    if (!lmFeedback.trim()) return;
-    const newEntry = { text: lmFeedback.trim(), date: new Date().toISOString() };
-    const newHistory = [newEntry, ...lmHistory];
-    updateMutation.mutate({ lm_feedback: lmFeedback.trim(), lm_feedback_updated: newEntry.date, lm_feedback_history: newHistory });
-    setLmEditing(false);
-    setLmFeedback('');
-    toast.success('Line Manager feedback saved');
+  const saveFeedback = (role, text, done) => {
+    if (!text.trim()) return;
+    updateMutation.mutate(() => apiClient.objectives.addFeedback(objective.id, role, text.trim()), {
+      onSuccess: () => { done(); toast.success(role === 'LM' ? 'Line Manager feedback saved' : 'Budget Owner feedback saved'); },
+    });
   };
 
-  const saveBo2Feedback = () => {
-    if (!bo2Feedback.trim()) return;
-    const newEntry = { text: bo2Feedback.trim(), date: new Date().toISOString() };
-    const newHistory = [newEntry, ...bo2History];
-    updateMutation.mutate({ bo2_feedback: bo2Feedback.trim(), bo2_feedback_updated: newEntry.date, bo2_feedback_history: newHistory });
-    setBo2Editing(false);
-    setBo2Feedback('');
-    toast.success('Budget Owner feedback saved');
+  const saveLmFeedback = () => saveFeedback('LM', lmFeedback, () => { setLmEditing(false); setLmFeedback(''); });
+  const saveBo2Feedback = () => saveFeedback('BO', bo2Feedback, () => { setBo2Editing(false); setBo2Feedback(''); });
+
+  const deleteFeedback = (feedbackId) => {
+    updateMutation.mutate(() => apiClient.objectives.removeFeedback(objective.id, feedbackId), {
+      onSuccess: () => toast.success('Feedback entry deleted'),
+    });
   };
 
-  const submitLmScore = () => {
-    if (!lmScore) return;
-    updateMutation.mutate({ lm_performance_score: lmScore });
-    setLmScoreSubmitted(true);
-    toast.success('Line Manager performance score submitted');
+  const submitScore = (role, grade, done) => {
+    if (!grade) return;
+    updateMutation.mutate(() => apiClient.objectives.setGrade(objective.id, role, grade), {
+      onSuccess: () => { done(); toast.success(role === 'LM' ? 'Line Manager performance score submitted' : 'Budget Owner performance score submitted'); },
+    });
   };
 
-  const submitBo2Score = () => {
-    if (!bo2Score) return;
-    updateMutation.mutate({ bo2_performance_score: bo2Score });
-    setBo2ScoreSubmitted(true);
-    toast.success('Budget Owner performance score submitted');
-  };
+  const submitLmScore = () => submitScore('LM', lmScore, () => setLmScoreSubmitted(true));
+  const submitBo2Score = () => submitScore('BO', bo2Score, () => setBo2ScoreSubmitted(true));
 
-  const canLMFeedback = isAdmin || isLM;
-  const canBO2Feedback = isAdmin || isBO2;
+  // §13.1–§13.2 (decision 33): feedback and grades are the real relationship's, on an agreed objective.
+  const agreed = objective.approval_status === 'approved';
+  const canLMFeedback = !!isLM && agreed;
+  const canBO2Feedback = !!isBO2 && agreed;
 
   return (
     <Card>
@@ -190,15 +181,15 @@ export default function ObjectiveCard({ objective, onEdit, onDelete, editable, v
           {(objective.eval_meeting_expectations || objective.eval_exceeds_expectations || objective.eval_outstanding) && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               <div className="p-3 rounded-lg bg-blue-50 border border-blue-100">
-                <p className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider mb-1">Meeting Expectations</p>
+                <p className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider mb-1">{tiers.ME}</p>
                 <p className="text-xs text-blue-900">{objective.eval_meeting_expectations || '—'}</p>
               </div>
               <div className="p-3 rounded-lg bg-green-50 border border-green-100">
-                <p className="text-[10px] font-semibold text-green-700 uppercase tracking-wider mb-1">Exceeds Expectations</p>
+                <p className="text-[10px] font-semibold text-green-700 uppercase tracking-wider mb-1">{tiers.EE}</p>
                 <p className="text-xs text-green-900">{objective.eval_exceeds_expectations || '—'}</p>
               </div>
               <div className="p-3 rounded-lg bg-purple-50 border border-purple-100">
-                <p className="text-[10px] font-semibold text-purple-700 uppercase tracking-wider mb-1">Outstanding</p>
+                <p className="text-[10px] font-semibold text-purple-700 uppercase tracking-wider mb-1">{tiers.OS}</p>
                 <p className="text-xs text-purple-900">{objective.eval_outstanding || '—'}</p>
               </div>
             </div>
@@ -216,6 +207,9 @@ export default function ObjectiveCard({ objective, onEdit, onDelete, editable, v
           )}
 
           {/* Feedback section */}
+          {!agreed && (isLM || isBO2) && (
+            <p className="text-xs text-muted-foreground pt-2 border-t">Feedback and grades open once this objective has been agreed and acknowledged.</p>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t">
             {/* Line Manager Feedback */}
             <div className="space-y-2">
@@ -232,12 +226,7 @@ export default function ObjectiveCard({ objective, onEdit, onDelete, editable, v
                 expanded={lmHistoryExpanded}
                 onToggle={() => setLmHistoryExpanded(v => !v)}
                 canDelete={canLMFeedback}
-                onDelete={(date) => {
-                  const newHistory = lmHistory.filter(e => e.date !== date);
-                  const latest = newHistory[0];
-                  updateMutation.mutate({ lm_feedback_history: newHistory, lm_feedback: latest?.text || '', lm_feedback_updated: latest?.date || null });
-                  toast.success('Feedback entry deleted');
-                }}
+                onDelete={deleteFeedback}
               />
               {canLMFeedback && (
                 lmEditing ? (
@@ -262,6 +251,7 @@ export default function ObjectiveCard({ objective, onEdit, onDelete, editable, v
                   {lmScoreSubmitted ? (
                     <div className="flex items-center gap-2 group">
                       <p className="text-sm font-bold text-blue-800">{lmScore}</p>
+                      {objective.lm_grader_name && <span className="text-[10px] text-muted-foreground">by {objective.lm_grader_name}</span>}
                       <button onClick={() => setLmScoreSubmitted(false)} className="text-muted-foreground hover:text-blue-700 opacity-0 group-hover:opacity-100 transition-opacity" title="Edit score">
                         <Pencil className="w-3 h-3" />
                       </button>
@@ -285,6 +275,7 @@ export default function ObjectiveCard({ objective, onEdit, onDelete, editable, v
                 <div className="pt-2 border-t mt-2">
                   <Label className="text-xs font-semibold text-blue-700 mb-1 block">End of Year Performance Score</Label>
                   <p className="text-sm font-bold text-blue-800">{lmScore}</p>
+                  {objective.lm_grader_name && <p className="text-[10px] text-muted-foreground">by {objective.lm_grader_name}{objective.lm_grade_comments ? ` — ${objective.lm_grade_comments}` : ''}</p>}
                 </div>
               )}
             </div>
@@ -304,12 +295,7 @@ export default function ObjectiveCard({ objective, onEdit, onDelete, editable, v
                 expanded={bo2HistoryExpanded}
                 onToggle={() => setBo2HistoryExpanded(v => !v)}
                 canDelete={canBO2Feedback}
-                onDelete={(date) => {
-                  const newHistory = bo2History.filter(e => e.date !== date);
-                  const latest = newHistory[0];
-                  updateMutation.mutate({ bo2_feedback_history: newHistory, bo2_feedback: latest?.text || '', bo2_feedback_updated: latest?.date || null });
-                  toast.success('Feedback entry deleted');
-                }}
+                onDelete={deleteFeedback}
               />
               {canBO2Feedback && (
                 bo2Editing ? (
@@ -357,6 +343,7 @@ export default function ObjectiveCard({ objective, onEdit, onDelete, editable, v
                 <div className="pt-2 border-t mt-2">
                   <Label className="text-xs font-semibold text-purple-700 mb-1 block">End of Year Performance Score</Label>
                   <p className="text-sm font-bold text-purple-800">{bo2Score}</p>
+                  {objective.bo_grader_name && <p className="text-[10px] text-muted-foreground">by {objective.bo_grader_name}{objective.bo_grade_comments ? ` — ${objective.bo_grade_comments}` : ''}</p>}
                 </div>
               )}
             </div>

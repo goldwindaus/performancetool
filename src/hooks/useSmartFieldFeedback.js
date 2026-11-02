@@ -3,7 +3,7 @@ import { apiClient } from '@/api/apiClient';
 
 const criterionPrompts = {
   meeting_expectations: `You are evaluating whether the following text, written for a performance objective's "Meeting Expectations" evaluation criterion, is Specific, Measurable, and Time-bound (SMT). It should clearly describe WHAT the employee needs to deliver, HOW success will be measured, and by WHEN.`,
-  exceeds_expectations: `You are evaluating whether the following text, written for a performance objective's "Exceeds Expectations" evaluation criterion, is Specific, Measurable, and Time-bound (SMT). It should clearly describe WHAT additional delivery is required beyond the baseline, HOW that will be measured, and by WHEN.`,
+  exceeds_expectations: `You are evaluating whether the following text, written for a performance objective's "Exceeding Expectations" evaluation criterion, is Specific, Measurable, and Time-bound (SMT). It should clearly describe WHAT additional delivery is required beyond the baseline, HOW that will be measured, and by WHEN.`,
   outstanding: `You are evaluating whether the following text, written for a performance objective's "Outstanding" evaluation criterion, is Specific, Measurable, and Time-bound (SMT). It should clearly describe WHAT exceptional delivery looks like, HOW that will be measured, and by WHEN.`,
 };
 

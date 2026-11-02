@@ -2,8 +2,11 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/api/apiClient';
 import { useProxy } from '@/lib/ProxyContext';
+import { useAuth } from '@/lib/AuthContext';
 import PageHeader from '@/components/shared/PageHeader';
 import EmployeeForm from '@/components/employees/EmployeeForm';
+import HistoryDialog from '@/components/shared/HistoryDialog';
+import { useReferenceData } from '@/hooks/useReferenceData';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,32 +18,13 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle
 } from '@/components/ui/dialog';
-import { Plus, Search, Pencil, Trash2, Users, Filter, ChevronsUpDown, ChevronUp, ChevronDown } from 'lucide-react';
+import { Plus, Search, Pencil, Trash2, Users, Filter, ChevronsUpDown, ChevronUp, ChevronDown, History, Upload, CalendarCheck, FolderKanban, UserCog } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from 'sonner';
 
-const DEPARTMENTS = [
-  { value: 'corporate_services', label: 'Corporate Services' },
-  { value: 'development', label: 'Development' },
-  { value: 'executive', label: 'Executive' },
-  { value: 'finance', label: 'Finance' },
-  { value: 'grid', label: 'Grid' },
-  { value: 'hseq', label: 'HSEQ' },
-  { value: 'project_delivery', label: 'Project Delivery' },
-  { value: 'service', label: 'Service' },
-  { value: 'sales_marketing', label: 'Sales & Marketing' },
-  { value: 'technical_services', label: 'Technical Services' },
-];
-const deptLabels = Object.fromEntries(DEPARTMENTS.map(d => [d.value, d.label]));
-
-const functionLabels = {
-  technical: 'Technical', commercial: 'Commercial', project_management: 'Project Mgmt',
-  finance: 'Finance', legal: 'Legal', hse: 'HSE', hr: 'HR', it: 'IT',
-  executive: 'Executive', operations: 'Operations', engineering: 'Engineering', procurement: 'Procurement'
-};
-
 export default function Employees() {
+  const ref = useReferenceData();
   const [search, setSearch] = useState('');
   const [selectedDepts, setSelectedDepts] = useState([]);
   const [statusFilter, setStatusFilter] = useState('active');
@@ -58,9 +42,14 @@ export default function Employees() {
   };
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [historyFor, setHistoryFor] = useState(null);
   const queryClient = useQueryClient();
   const { proxyUser } = useProxy();
-  const isAdmin = !proxyUser;
+  const { user } = useAuth();
+  // Decision 32: HR holding the employee records permission maintains the directory; granting
+  // permissions stays with the administrator.
+  const isAdmin = !proxyUser || !!user?.canMaintainEmployees;
+  const canGrant = !proxyUser && !!user?.isAdmin;
 
   const toggleDept = (val) => setSelectedDepts(prev =>
     prev.includes(val) ? prev.filter(d => d !== val) : [...prev, val]
@@ -79,60 +68,43 @@ export default function Employees() {
   const createMutation = useMutation({
     mutationFn: (data) => apiClient.entities.Employee.create(data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['employees'] }); setShowForm(false); toast.success('Employee added'); },
+    onError: (err) => toast.error(err.message),
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, data }) => apiClient.entities.Employee.update(id, data),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['employees'] }); setEditing(null); toast.success('Employee updated'); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['employees'] }); queryClient.invalidateQueries({ queryKey: ['history'] }); setEditing(null); toast.success('Employee updated'); },
+    onError: (err) => toast.error(err.message),
   });
 
-  const deleteMutation = useMutation({
-    mutationFn: async (id) => {
-      const deletedEmp = employees.find(e => e.id === id);
-
-      if (deletedEmp) {
-        // Reassign direct reports to the deleted employee's own line manager
-        const directReports = employees.filter(e => e.line_manager_email === deletedEmp.email && e.id !== id);
-        await Promise.all(directReports.map(report =>
-          apiClient.entities.Employee.update(report.id, {
-            line_manager_email: deletedEmp.line_manager_email,
-            line_manager_name: deletedEmp.line_manager_name,
-          })
-        ));
-
-        // Update objectives that reference this employee as line manager
-        const allObjectives = await apiClient.entities.Objective.list();
-        const affectedObjectives = allObjectives.filter(o => o.line_manager_email === deletedEmp.email);
-        await Promise.all(affectedObjectives.map(o =>
-          apiClient.entities.Objective.update(o.id, {
-            line_manager_email: deletedEmp.line_manager_email,
-            line_manager_name: deletedEmp.line_manager_name,
-          })
-        ));
-      }
-
-      // Delete all FTE allocations for this employee
-      const empAllocations = allocations.filter(a => a.employee_id === id);
-      await Promise.all(empAllocations.map(a => apiClient.entities.FTEAllocation.delete(a.id)));
-
-      // Delete all FTE actuals for this employee
-      const empActuals = await apiClient.entities.FTEActual.filter({ employee_id: id });
-      await Promise.all(empActuals.map(a => apiClient.entities.FTEActual.delete(a.id)));
-
-      // Delete performance plans for this employee
-      const empPlans = await apiClient.entities.PerformancePlan.filter({ employee_id: id });
-      await Promise.all(empPlans.map(p => apiClient.entities.PerformancePlan.delete(p.id)));
-
-      return apiClient.entities.Employee.delete(id);
+  // Decisions 26 and 30: the forecast upload and running the month are capabilities granted inside the
+  // general role, never EPMT.Admin.
+  const CAPABILITY_LABELS = {
+    forecast_upload: 'Forecast upload', month_end: 'Month-end',
+    cost_centre_register: 'Cost centre register', employee_records: 'Employee records',
+  };
+  const holds = (emp, capability) => (emp.capabilities || '').split(',').includes(capability);
+  const capabilityMutation = useMutation({
+    mutationFn: ({ emp, capability = 'forecast_upload', grant }) => grant
+      ? apiClient.fte.grant(emp.id, capability)
+      : apiClient.fte.revoke(emp.id, capability),
+    onSuccess: (r) => {
+      queryClient.invalidateQueries({ queryKey: ['employees'] });
+      queryClient.invalidateQueries({ queryKey: ['history'] });
+      toast.success(`${CAPABILITY_LABELS[r.capability]} permission ${r.held ? 'granted' : 'removed'}`);
     },
+    onError: (err) => toast.error(err.message),
+  });
+
+  // The server deactivates rather than deletes (FR-29); history stays, and approvals route past the inactive manager.
+  const deleteMutation = useMutation({
+    mutationFn: (id) => apiClient.entities.Employee.delete(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['employees'] });
-      queryClient.invalidateQueries({ queryKey: ['allocations'] });
       queryClient.invalidateQueries({ queryKey: ['objectives'] });
-      queryClient.invalidateQueries({ queryKey: ['fte-actuals-year'] });
-      queryClient.invalidateQueries({ queryKey: ['fte-actuals-month'] });
-      toast.success('Employee removed — direct reports reassigned to next line manager');
+      toast.success('Employee deactivated — their records are kept, no further FTE can be recorded for them, and approvals route to the next active line manager');
     },
+    onError: (err) => toast.error(err.message),
   });
 
   // Calculate allocated FTE per employee
@@ -192,9 +164,9 @@ export default function Employees() {
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-52 p-2" align="start">
-            {DEPARTMENTS.map(d => (
-              <div key={d.value} className="flex items-center gap-2 py-1.5 px-2 rounded hover:bg-muted cursor-pointer" onClick={() => toggleDept(d.value)}>
-                <Checkbox checked={selectedDepts.includes(d.value)} onCheckedChange={() => toggleDept(d.value)} />
+            {ref.options('department').map(d => (
+              <div key={d.code} className="flex items-center gap-2 py-1.5 px-2 rounded hover:bg-muted cursor-pointer" onClick={() => toggleDept(d.code)}>
+                <Checkbox checked={selectedDepts.includes(d.code)} onCheckedChange={() => toggleDept(d.code)} />
                 <span className="text-sm">{d.label}</span>
               </div>
             ))}
@@ -231,7 +203,7 @@ export default function Employees() {
                       <span className="inline-flex items-center">{label}<SortIcon col={key} /></span>
                     </TableHead>
                   ))}
-                  <TableHead className="w-20"></TableHead>
+                  <TableHead className="w-56"></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -255,11 +227,11 @@ export default function Employees() {
                         <TableCell className="font-medium">{emp.full_name}</TableCell>
                         <TableCell className="text-sm text-muted-foreground">{emp.position}</TableCell>
                         <TableCell>
-                          <Badge variant="outline" className="text-xs">{deptLabels[emp.department] || emp.department}</Badge>
+                          <Badge variant="outline" className="text-xs">{emp.department_name || ref.label('department', emp.department)}</Badge>
                         </TableCell>
                         <TableCell>
                           {(emp['function'] || emp.fte_function)
-                            ? <Badge variant="secondary" className="text-xs">{functionLabels[emp['function'] || emp.fte_function] || emp['function'] || emp.fte_function}</Badge>
+                            ? <Badge variant="secondary" className="text-xs">{ref.label('fte_function', emp['function'] || emp.fte_function)}</Badge>
                             : <span className="text-muted-foreground text-sm">—</span>
                           }
                         </TableCell>
@@ -280,9 +252,41 @@ export default function Employees() {
                         <TableCell>
                           {isAdmin && (
                             <div className="flex gap-1">
-                              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setEditing(emp)}>
+                              <Button variant="ghost" size="icon" className="h-8 w-8" title="Edit" onClick={() => setEditing(emp)}>
                                 <Pencil className="w-3.5 h-3.5" />
                               </Button>
+                              <Button variant="ghost" size="icon" className="h-8 w-8" title="History" onClick={() => setHistoryFor(emp)}>
+                                <History className="w-3.5 h-3.5" />
+                              </Button>
+                              {canGrant && (<>
+                              <Button
+                                variant="ghost" size="icon"
+                                className={`h-8 w-8 ${emp.can_upload_forecast ? 'text-accent' : 'text-muted-foreground/50'}`}
+                                title={emp.can_upload_forecast ? 'Can upload the forecast — click to remove' : 'Allow this person to upload the forecast'}
+                                disabled={emp.status === 'inactive' && !emp.can_upload_forecast}
+                                onClick={() => capabilityMutation.mutate({ emp, grant: !emp.can_upload_forecast })}>
+                                <Upload className="w-3.5 h-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost" size="icon"
+                                className={`h-8 w-8 ${emp.can_run_month_end ? 'text-accent' : 'text-muted-foreground/50'}`}
+                                title={emp.can_run_month_end ? 'Can open and export the month — click to remove' : 'Allow this person to open and export the month'}
+                                disabled={emp.status === 'inactive' && !emp.can_run_month_end}
+                                onClick={() => capabilityMutation.mutate({ emp, capability: 'month_end', grant: !emp.can_run_month_end })}>
+                                <CalendarCheck className="w-3.5 h-3.5" />
+                              </Button>
+                              {[['cost_centre_register', FolderKanban, 'maintain the cost centre register'], ['employee_records', UserCog, 'maintain employee records']].map(([cap, Icon, what]) => (
+                                <Button
+                                  key={cap}
+                                  variant="ghost" size="icon"
+                                  className={`h-8 w-8 ${holds(emp, cap) ? 'text-accent' : 'text-muted-foreground/50'}`}
+                                  title={holds(emp, cap) ? `Can ${what} — click to remove` : `Allow this person to ${what}`}
+                                  disabled={emp.status === 'inactive' && !holds(emp, cap)}
+                                  onClick={() => capabilityMutation.mutate({ emp, capability: cap, grant: !holds(emp, cap) })}>
+                                  <Icon className="w-3.5 h-3.5" />
+                                </Button>
+                              ))}
+                              </>)}
                               <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => deleteMutation.mutate(emp.id)}>
                                 <Trash2 className="w-3.5 h-3.5" />
                               </Button>
@@ -314,6 +318,8 @@ export default function Employees() {
           )}
         </DialogContent>
       </Dialog>
+
+      <HistoryDialog entity="Employee" record={historyFor} title={historyFor ? `${historyFor.full_name} (${historyFor.oa_number})` : ''} onClose={() => setHistoryFor(null)} />
     </div>
   );
 }

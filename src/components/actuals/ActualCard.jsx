@@ -17,7 +17,7 @@ const STATUS_CONFIG = {
   adjusted:  { label: 'Adjusted',  color: 'outline',   icon: AlertCircle },
 };
 
-export default function ActualCard({ actual, currentUserEmail, isAdmin }) {
+export default function ActualCard({ actual, currentUserEmail, isAdmin, canDecide = true }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [actualFte, setActualFte] = useState(actual.actual_fte ?? actual.forecast_fte ?? 0);
@@ -27,38 +27,43 @@ export default function ActualCard({ actual, currentUserEmail, isAdmin }) {
   const [showAdjForm, setShowAdjForm] = useState(false);
 
   const isLocked = actual.status === 'approved';
-  const isBO2 = currentUserEmail === actual.budget_owner_2_email || isAdmin;
+  // §11.2: the employee's Department Head decides; the Budget Owner and the administrator only see.
+  const isApprover = canDecide && !!currentUserEmail && currentUserEmail === actual.approver_email && currentUserEmail !== actual.employee_email;
   const isEmployee = currentUserEmail === actual.employee_email || isAdmin;
   const canEdit = !isLocked && actual.status === 'draft' && isEmployee;
   const canSubmit = !isLocked && actual.status === 'draft' && isEmployee;
-  const canApprove = actual.status === 'submitted' && isBO2;
+  const canApprove = actual.status === 'submitted' && isApprover;
 
   const update = useMutation({
     mutationFn: (data) => apiClient.entities.FTEActual.update(actual.id, data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['fte-actuals'] }); setEditing(false); setShowAdjForm(false); },
+    onError: (e) => toast.error(e.message),
   });
 
   const handleSave = () => {
     const val = parseFloat(actualFte);
     if (isNaN(val) || val < 0 || val > 1) { toast.error('Actual FTE must be between 0 and 1'); return; }
-    update.mutate({ actual_fte: val, notes });
-    toast.success('Saved');
+    update.mutate({ actual_fte: val, notes }, { onSuccess: () => toast.success('Saved') });
   };
 
+  // Decision 32: submitting sends the employee's whole month, which must total contracted FTE.
+  const submitMonth = useMutation({
+    mutationFn: (val) => apiClient.fte.submitMonth(actual.employee_id, actual.year, actual.month, [{ project_id: actual.project_id, actual_fte: val, notes }]),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['fte-actuals'] }); setEditing(false); toast.success('Month submitted for approval'); },
+    onError: (e) => toast.error(e.message),
+  });
   const handleSubmit = () => {
     const val = parseFloat(actualFte);
-    if (isNaN(val) || val < 0 || val > 1) { toast.error('Actual FTE must be between 0 and 1'); return; }
-    update.mutate({ actual_fte: val, notes, status: 'submitted' });
-    toast.success('Submitted for approval');
+    if (isNaN(val) || val < 0 || val > 2) { toast.error('Actual FTE must be between 0 and 2'); return; }
+    submitMonth.mutate(val);
   };
 
-  const handleApprove = () => { update.mutate({ status: 'approved' }); toast.success('Approved'); };
-  const handleReject = () => { update.mutate({ status: 'rejected', adjustment_note: adjNote }); setShowAdjForm(false); toast.success('Rejected'); };
+  const handleApprove = () => { update.mutate({ status: 'approved' }, { onSuccess: () => toast.success('Approved') }); };
+  const handleReject = () => { update.mutate({ status: 'rejected', adjustment_note: adjNote }, { onSuccess: () => toast.success('Rejected') }); setShowAdjForm(false); };
   const handleAdjust = () => {
     const val = parseFloat(adjFte);
     if (isNaN(val) || val < 0 || val > 1) { toast.error('FTE must be between 0 and 1'); return; }
-    update.mutate({ adjusted_fte: val, adjustment_note: adjNote, status: 'approved' });
-    toast.success('Adjusted and approved');
+    update.mutate({ adjusted_fte: val, adjustment_note: adjNote, status: 'approved' }, { onSuccess: () => toast.success('Adjusted and approved') });
   };
 
   const cfg = STATUS_CONFIG[actual.status] || STATUS_CONFIG.draft;

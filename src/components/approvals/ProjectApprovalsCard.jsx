@@ -10,16 +10,13 @@ import { toast } from 'sonner';
 
 const MONTH_LABELS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
 
-const currentMonth = new Date().getMonth() + 1;
-const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
-
 function statusColor(status) {
   if (status === 'approved' || status === 'adjusted') return 'text-green-600 font-bold';
   if (status === 'submitted') return 'text-orange-500 font-bold';
   return 'text-muted-foreground';
 }
 
-export default function ProjectApprovalsCard({ projectCode, projectName, actuals, currentUserEmail, isAdmin }) {
+export default function ProjectApprovalsCard({ projectCode, projectName, actuals, currentUserEmail, canDecide = true }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   // draftValues: { [actualId]: { fte, note } }
@@ -37,12 +34,15 @@ export default function ProjectApprovalsCard({ projectCode, projectName, actuals
     return Object.values(byEmp);
   }, [actuals]);
 
+  // §11.2: only the rows the viewer approves as Department Head; the administrator and Budget Owner see only.
   const submittedActuals = useMemo(() =>
-    actuals.filter(a => a.status === 'submitted'),
-    [actuals]
+    actuals.filter(a => canDecide && a.status === 'submitted' && !!currentUserEmail && a.approver_email === currentUserEmail && a.employee_email !== currentUserEmail),
+    [actuals, currentUserEmail, canDecide]
   );
+  // The month under review is the latest one with something to decide.
+  const prevMonth = submittedActuals.reduce((m, a) => Math.max(m, a.month), 0);
 
-  const canApproveAny = submittedActuals.length > 0 && (isAdmin || submittedActuals.some(a => currentUserEmail === a.budget_owner_2_email));
+  const canApproveAny = submittedActuals.length > 0;
 
   const startEditing = () => {
     const init = {};
@@ -130,7 +130,7 @@ export default function ProjectApprovalsCard({ projectCode, projectName, actuals
             <tbody>
               {employees.map(emp => {
                 const prevActual = emp.months[prevMonth];
-                const isSubmitted = prevActual?.status === 'submitted';
+                const isSubmitted = prevActual?.status === 'submitted' && submittedActuals.some(a => a.id === prevActual.id);
                 const isApproved = prevActual?.status === 'approved' || prevActual?.status === 'adjusted';
 
                 return (
@@ -156,7 +156,7 @@ export default function ProjectApprovalsCard({ projectCode, projectName, actuals
                         return (
                           <td key={month} className="text-center py-1 px-1">
                             <Input
-                              type="number" step="0.01" min="0" max="1"
+                              type="number" step="0.01" min="0" max="2"
                               value={draftValues[actual.id].fte}
                               onChange={e => setDraftValues(prev => ({ ...prev, [actual.id]: { ...prev[actual.id], fte: e.target.value } }))}
                               className="h-7 w-16 text-xs text-center px-1"

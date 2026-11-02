@@ -7,8 +7,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
-import { CheckCircle2, XCircle, MessageSquare, ThumbsUp, Clock, AlertCircle, ArrowRight } from 'lucide-react';
+import { CheckCircle2, XCircle, MessageSquare, ThumbsUp, ArrowRight } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTierLabels } from '@/hooks/useReferenceData';
 
 const STATUS_CONFIG = {
   pending_line_manager_review:     { label: 'Awaiting Line Manager',     color: 'bg-blue-100 text-blue-700' },
@@ -26,6 +27,7 @@ const STATUS_CONFIG = {
 };
 
 function AdjustmentForm({ objective, onSubmit, onCancel, isLoading }) {
+  const tiers = useTierLabels();
   const [note, setNote] = useState('');
   const [title, setTitle] = useState(objective.title || '');
   const [kpi, setKpi] = useState(objective.kpi_target || '');
@@ -64,15 +66,15 @@ function AdjustmentForm({ objective, onSubmit, onCancel, isLoading }) {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
           <div className="space-y-1">
-            <Label className="text-xs text-blue-700">Meeting Expectations</Label>
+            <Label className="text-xs text-blue-700">{tiers.ME}</Label>
             <Textarea value={meeting} onChange={e => setMeeting(e.target.value)} rows={2} />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs text-green-700">Exceeds Expectations</Label>
+            <Label className="text-xs text-green-700">{tiers.EE}</Label>
             <Textarea value={exceeds} onChange={e => setExceeds(e.target.value)} rows={2} />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs text-purple-700">Outstanding</Label>
+            <Label className="text-xs text-purple-700">{tiers.OS}</Label>
             <Textarea value={outstanding} onChange={e => setOutstanding(e.target.value)} rows={2} />
           </div>
         </div>
@@ -92,6 +94,7 @@ function AdjustmentForm({ objective, onSubmit, onCancel, isLoading }) {
 }
 
 function AdjustmentDisplay({ objective }) {
+  const tiers = useTierLabels();
   return (
     <div className="p-3 border border-chart-3/30 rounded-lg bg-chart-3/5 space-y-2">
       <p className="text-xs font-medium text-chart-3">
@@ -105,19 +108,19 @@ function AdjustmentDisplay({ objective }) {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2">
           {objective.adjusted_eval_meeting && (
             <div className="p-2 rounded-lg bg-blue-50 border border-blue-100">
-              <p className="text-[10px] font-semibold text-blue-700 uppercase mb-1">Meeting Expectations</p>
+              <p className="text-[10px] font-semibold text-blue-700 uppercase mb-1">{tiers.ME}</p>
               <p className="text-xs text-blue-900">{objective.adjusted_eval_meeting}</p>
             </div>
           )}
           {objective.adjusted_eval_exceeds && (
             <div className="p-2 rounded-lg bg-green-50 border border-green-100">
-              <p className="text-[10px] font-semibold text-green-700 uppercase mb-1">Exceeds Expectations</p>
+              <p className="text-[10px] font-semibold text-green-700 uppercase mb-1">{tiers.EE}</p>
               <p className="text-xs text-green-900">{objective.adjusted_eval_exceeds}</p>
             </div>
           )}
           {objective.adjusted_eval_outstanding && (
             <div className="p-2 rounded-lg bg-purple-50 border border-purple-100">
-              <p className="text-[10px] font-semibold text-purple-700 uppercase mb-1">Outstanding</p>
+              <p className="text-[10px] font-semibold text-purple-700 uppercase mb-1">{tiers.OS}</p>
               <p className="text-xs text-purple-900">{objective.adjusted_eval_outstanding}</p>
             </div>
           )}
@@ -128,6 +131,7 @@ function AdjustmentDisplay({ objective }) {
 }
 
 export default function ApprovalCard({ objective, project, viewerRole, viewerEmail, viewerEmployeeId }) {
+  const tiers = useTierLabels();
   const [showAdjustForm, setShowAdjustForm] = useState(false);
   const queryClient = useQueryClient();
 
@@ -138,22 +142,24 @@ export default function ApprovalCard({ objective, project, viewerRole, viewerEma
       queryClient.invalidateQueries({ queryKey: ['plans'] });
       setShowAdjustForm(false);
     },
+    onError: (e) => toast.error(e.message),
   });
 
   const status = objective.approval_status;
-  const isAdmin = viewerRole === 'admin' || !viewerRole;
+  // Approval steps need the named relationship, and only once the plan is submitted (§12.5, decision 22).
+  const inApproval = ['submitted', 'under_review'].includes(objective.plan_status);
 
   const lmEmailMatch = viewerEmail === objective.line_manager_email;
   const bo2EmailMatch = viewerEmail === objective.budget_owner_2_email || viewerEmail === objective.approver_email;
   const empMatch = viewerEmployeeId === objective.employee_id;
 
-  const canLMAct = (isAdmin || (viewerRole === 'line_manager' && lmEmailMatch)) &&
+  const canLMAct = inApproval && viewerRole === 'line_manager' && lmEmailMatch &&
     ['pending_line_manager_review', 'bo2_adjustment_proposed'].includes(status);
 
-  const canBO2Act = (isAdmin || (viewerRole === 'budget_owner' && bo2EmailMatch)) &&
-    ['pending_budget_owner_2_review', 'lm_adjustment_proposed', 'pending', 'adjustment_proposed'].includes(status);
+  const canBO2Act = inApproval && viewerRole === 'budget_owner' && bo2EmailMatch &&
+    ['pending_budget_owner_2_review', 'lm_adjustment_proposed'].includes(status);
 
-  const canEmpAck = (isAdmin || (viewerRole === 'employee' && empMatch)) &&
+  const canEmpAck = inApproval && viewerRole === 'employee' && empMatch &&
     status === 'pending_employee_acknowledgment';
 
   const sc = STATUS_CONFIG[status] || STATUS_CONFIG.pending;
@@ -225,15 +231,15 @@ export default function ApprovalCard({ objective, project, viewerRole, viewerEma
         {(objective.eval_meeting_expectations || objective.eval_exceeds_expectations || objective.eval_outstanding) && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
             <div className="p-3 rounded-lg bg-blue-50 border border-blue-100">
-              <p className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider mb-1">Meeting Expectations</p>
+              <p className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider mb-1">{tiers.ME}</p>
               <p className="text-xs text-blue-900">{objective.eval_meeting_expectations || '—'}</p>
             </div>
             <div className="p-3 rounded-lg bg-green-50 border border-green-100">
-              <p className="text-[10px] font-semibold text-green-700 uppercase tracking-wider mb-1">Exceeds Expectations</p>
+              <p className="text-[10px] font-semibold text-green-700 uppercase tracking-wider mb-1">{tiers.EE}</p>
               <p className="text-xs text-green-900">{objective.eval_exceeds_expectations || '—'}</p>
             </div>
             <div className="p-3 rounded-lg bg-purple-50 border border-purple-100">
-              <p className="text-[10px] font-semibold text-purple-700 uppercase tracking-wider mb-1">Outstanding</p>
+              <p className="text-[10px] font-semibold text-purple-700 uppercase tracking-wider mb-1">{tiers.OS}</p>
               <p className="text-xs text-purple-900">{objective.eval_outstanding || '—'}</p>
             </div>
           </div>
@@ -257,13 +263,13 @@ export default function ApprovalCard({ objective, project, viewerRole, viewerEma
           <div className="flex gap-2 pt-2 border-t flex-wrap">
             {status === 'pending_line_manager_review' && (
               <>
-                <Button size="sm" onClick={() => { updateMutation.mutate({ approval_status: 'pending_budget_owner_2_review' }); toast.success('Approved — forwarded to Budget Owner'); }} className="gap-1 bg-accent hover:bg-accent/90" disabled={updateMutation.isPending}>
+                <Button size="sm" onClick={() => { updateMutation.mutate({ approval_status: 'pending_budget_owner_2_review' }, { onSuccess: () => toast.success('Approved — forwarded to Budget Owner') }); }} className="gap-1 bg-accent hover:bg-accent/90" disabled={updateMutation.isPending}>
                   <CheckCircle2 className="w-3.5 h-3.5" /> Approve
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => setShowAdjustForm(true)} className="gap-1">
                   <MessageSquare className="w-3.5 h-3.5" /> Propose Adjustment
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => { updateMutation.mutate({ approval_status: 'rejected_by_line_manager' }); toast.success('Objective rejected'); }} className="gap-1 text-destructive hover:text-destructive" disabled={updateMutation.isPending}>
+                <Button size="sm" variant="outline" onClick={() => { updateMutation.mutate({ approval_status: 'rejected_by_line_manager' }, { onSuccess: () => toast.success('Objective rejected') }); }} className="gap-1 text-destructive hover:text-destructive" disabled={updateMutation.isPending}>
                   <XCircle className="w-3.5 h-3.5" /> Reject
                 </Button>
               </>
@@ -271,7 +277,7 @@ export default function ApprovalCard({ objective, project, viewerRole, viewerEma
             {status === 'bo2_adjustment_proposed' && (
               <>
                 <p className="text-xs text-muted-foreground w-full">Budget Owner proposed adjustments above. You can accept or counter-propose.</p>
-                <Button size="sm" onClick={() => { updateMutation.mutate({ approval_status: 'pending_employee_acknowledgment' }); toast.success('Adjustment accepted — forwarded to employee'); }} className="gap-1 bg-accent hover:bg-accent/90" disabled={updateMutation.isPending}>
+                <Button size="sm" onClick={() => { updateMutation.mutate({ approval_status: 'pending_employee_acknowledgment' }, { onSuccess: () => toast.success('Adjustment accepted — forwarded to employee') }); }} className="gap-1 bg-accent hover:bg-accent/90" disabled={updateMutation.isPending}>
                   <ThumbsUp className="w-3.5 h-3.5" /> Accept & Forward to Employee
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => setShowAdjustForm(true)} className="gap-1">
@@ -288,8 +294,7 @@ export default function ApprovalCard({ objective, project, viewerRole, viewerEma
             isLoading={updateMutation.isPending}
             onCancel={() => setShowAdjustForm(false)}
             onSubmit={(adjustData) => {
-              updateMutation.mutate({ ...adjustData, approval_status: 'lm_adjustment_proposed', adjustment_by: 'line_manager' });
-              toast.success('Adjustment proposed to Budget Owner');
+              updateMutation.mutate({ ...adjustData, approval_status: 'lm_adjustment_proposed', adjustment_by: 'line_manager' }, { onSuccess: () => toast.success('Adjustment proposed to Budget Owner') });
             }}
           />
         )}
@@ -302,13 +307,13 @@ export default function ApprovalCard({ objective, project, viewerRole, viewerEma
                 {status === 'lm_adjustment_proposed' && (
                   <p className="text-xs text-muted-foreground w-full">Line Manager proposed adjustments above.</p>
                 )}
-                <Button size="sm" onClick={() => { updateMutation.mutate({ approval_status: 'pending_employee_acknowledgment' }); toast.success('Approved — forwarded to employee for acknowledgment'); }} className="gap-1 bg-accent hover:bg-accent/90" disabled={updateMutation.isPending}>
+                <Button size="sm" onClick={() => { updateMutation.mutate({ approval_status: 'pending_employee_acknowledgment' }, { onSuccess: () => toast.success('Approved — forwarded to employee for acknowledgment') }); }} className="gap-1 bg-accent hover:bg-accent/90" disabled={updateMutation.isPending}>
                   <CheckCircle2 className="w-3.5 h-3.5" /> Approve
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => setShowAdjustForm(true)} className="gap-1">
                   <MessageSquare className="w-3.5 h-3.5" /> Propose Adjustment
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => { updateMutation.mutate({ approval_status: status === 'pending' || status === 'adjustment_proposed' ? 'rejected' : 'rejected_by_budget_owner_2' }); toast.success('Objective rejected'); }} className="gap-1 text-destructive hover:text-destructive" disabled={updateMutation.isPending}>
+                <Button size="sm" variant="outline" onClick={() => { updateMutation.mutate({ approval_status: status === 'pending' || status === 'adjustment_proposed' ? 'rejected' : 'rejected_by_budget_owner_2' }, { onSuccess: () => toast.success('Objective rejected') }); }} className="gap-1 text-destructive hover:text-destructive" disabled={updateMutation.isPending}>
                   <XCircle className="w-3.5 h-3.5" /> Reject
                 </Button>
               </>
@@ -322,8 +327,7 @@ export default function ApprovalCard({ objective, project, viewerRole, viewerEma
             isLoading={updateMutation.isPending}
             onCancel={() => setShowAdjustForm(false)}
             onSubmit={(adjustData) => {
-              updateMutation.mutate({ ...adjustData, approval_status: 'bo2_adjustment_proposed', adjustment_by: 'budget_owner_2' });
-              toast.success('Adjustment proposed — sent back to Line Manager');
+              updateMutation.mutate({ ...adjustData, approval_status: 'bo2_adjustment_proposed', adjustment_by: 'budget_owner_2' }, { onSuccess: () => toast.success('Adjustment proposed — sent back to Line Manager') });
             }}
           />
         )}
@@ -335,7 +339,7 @@ export default function ApprovalCard({ objective, project, viewerRole, viewerEma
               This objective has been approved{objective.adjustment_note ? ' with adjustments' : ''}. Please acknowledge to finalise.
             </p>
             {objective.adjustment_note && <AdjustmentDisplay objective={objective} />}
-            <Button size="sm" onClick={() => { updateMutation.mutate({ approval_status: 'approved' }); toast.success('Acknowledged — objective finalised'); }} className="gap-1 bg-accent hover:bg-accent/90" disabled={updateMutation.isPending}>
+            <Button size="sm" onClick={() => { updateMutation.mutate({ approval_status: 'approved' }, { onSuccess: () => toast.success('Acknowledged — objective finalised') }); }} className="gap-1 bg-accent hover:bg-accent/90" disabled={updateMutation.isPending}>
               <CheckCircle2 className="w-3.5 h-3.5" /> Acknowledge & Finalise
             </Button>
           </div>

@@ -3,35 +3,11 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useReferenceData } from '@/hooks/useReferenceData';
 
-const type1Options = [
-  'Development', 'Sales', 'EPC', 'TSI', 'Service Mgt - Owner', 'WOM',
-  'Overhead', 'SF', 'RC', 'GSA', 'CW', 'MBP', 'SOCI', 'ACMR',
-];
-
-const type2Options = [
-  'Dev', 'Sales', 'EPC', 'TSI', 'Service Mgt - Owner', 'WOM',
-  'Corp Overhead', 'Sales Bids & OVD', 'INV Overheads', 'New site investigation',
-  'Sell Down', 'Leave', 'PMD Overhead', 'Grid R&D', 'INV Mgt - Op',
-  'SF', 'RC', 'GSA', 'CW', 'MBP', 'Training', 'SOCI', 'ACMR',
-];
-
-const stageOptions = [
-  'Development 1',
-  'Development 2',
-  'Sales',
-  'Construction',
-  'Service',
-  'Overhead',
-  'Soluitions Factory',
-  'Repair Centre',
-  'Grid Support Agreement',
-  'Central Warehouse',
-  'MWF Bess Pilot',
-  'ACMR',
-];
-
+// Stage and type lists are maintained on the Reference Data screen (guide §10.5).
 export default function ProjectForm({ initial, onSubmit, isLoading }) {
+  const ref = useReferenceData();
   const [form, setForm] = useState({
     code: initial?.code || '',
     name: initial?.name || '',
@@ -78,6 +54,12 @@ export default function ProjectForm({ initial, onSubmit, isLoading }) {
         </div>
       </div>
 
+      {initial && initial.project_stage && (
+        <p className="text-xs text-muted-foreground -mb-2">
+          Once a cost centre carries FTE or objectives its stage is fixed: create a new cost centre for the new stage and set this one to Completed.
+        </p>
+      )}
+
       {/* Stage + Legend */}
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-1.5">
@@ -85,7 +67,7 @@ export default function ProjectForm({ initial, onSubmit, isLoading }) {
           <Select value={form.project_stage} onValueChange={(v) => set('project_stage', v)}>
             <SelectTrigger><SelectValue placeholder="Select stage..." /></SelectTrigger>
             <SelectContent>
-              {stageOptions.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+              {ref.options('project_stage', initial?.project_stage).map(s => <SelectItem key={s.code} value={s.code}>{s.label}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
@@ -132,7 +114,7 @@ export default function ProjectForm({ initial, onSubmit, isLoading }) {
           <Select value={form.project_type_1} onValueChange={(v) => set('project_type_1', v)}>
             <SelectTrigger><SelectValue placeholder="Select type..." /></SelectTrigger>
             <SelectContent>
-              {type1Options.map(o => <SelectItem key={o} value={o}>{o}</SelectItem>)}
+              {ref.options('project_type_1', initial?.project_type_1).map(o => <SelectItem key={o.code} value={o.code}>{o.label}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
@@ -141,7 +123,7 @@ export default function ProjectForm({ initial, onSubmit, isLoading }) {
           <Select value={form.project_type_2} onValueChange={(v) => set('project_type_2', v)}>
             <SelectTrigger><SelectValue placeholder="Select type..." /></SelectTrigger>
             <SelectContent>
-              {type2Options.map(o => <SelectItem key={o} value={o}>{o}</SelectItem>)}
+              {ref.options('project_type_2', initial?.project_type_2).map(o => <SelectItem key={o.code} value={o.code}>{o.label}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
